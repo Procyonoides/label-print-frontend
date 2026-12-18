@@ -1,0 +1,92 @@
+/* ================= Tema =================
+   --primary diisi dari halaman Pengaturan (lib/theme.ts).
+   Warna turunan (hover, soft, sidebar) dihitung otomatis dari --primary. */
+:root {
+  --primary: #0b5cad;
+
+  /* mode terang (default) */
+  --bg: #f3f5f8;
+  --panel: #ffffff;
+  --surface-2: #f6f8fa; /* header tabel, kotak ringkasan */
+  --surface-3: #eef1f5; /* badge jumlah */
+  --hover: #f1f4f8;
+  --input-bg: #ffffff;
+  --canvas-bg: #e9ecf0; /* latar preview & canvas designer */
+  --grid-line: rgba(0, 0, 0, 0.035);
+  --edit-bg: #fffbe6;
+  --border: #dfe3e8;
+  --border-soft: #eef0f3;
+  --border-strong: #c9ced6;
+  --text: #1d2430;
+  --muted: #6b7280;
+  --ok: #18864b;
+  --bad: #c62828;
+  --warn: #b26a00;
+  --primary-text: var(--primary);
+  --sidebar-base: #0a1422;
+
+  --primary-hover: color-mix(in srgb, var(--primary) 82%, black);
+  --primary-soft: color-mix(in srgb, var(--primary) 11%, var(--panel));
+  --sidebar: color-mix(in srgb, var(--primary) 28%, var(--sidebar-base));
+  --sidebar-text: #c7d3e2;
+  --ok-soft: color-mix(in srgb, var(--ok) 14%, var(--panel));
+  --bad-soft: color-mix(in srgb, var(--bad) 12%, var(--panel));
+  --radius: 8px;
+  --mono: ui-monospace, Consolas, 'Cascadia Mono', monospace;
+
+  font: 14px/1.45 system-ui, 'Segoe UI', Roboto, sans-serif;
+  color: var(--text);
+  background: var(--bg);
+  color-scheme: light;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* mode gelap */
+:root[data-theme='dark'] {
+  --bg: #0e1218;
+  --panel: #161c24;
+  --surface-2: #1c232d;
+  --surface-3: #252e3a;
+  --hover: #1f2731;
+  --input-bg: #10151c;
+  --canvas-bg: #0b0f14;
+  --grid-line: rgba(255, 255, 255, 0.045);
+  --edit-bg: #2a2614;
+  --border: #29323e;
+  --border-soft: #202833;
+  --border-strong: #3a4554;
+  --text: #e4e9f0;
+  --muted: #8d99ab;
+  --ok: #3fb872;
+  --bad: #f0605d;
+  --warn: #e0a038;
+  --primary-text: color-mix(in srgb, var(--primary) 60%, white);
+  --sidebar-base: #05080c;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  height: 100%;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+code {
+  font-family: var(--mono);
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
