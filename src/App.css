@@ -371,16 +371,6 @@ table.grid {
   padding: 3px 6px;
 }
 
-.grid input.cell {
-  border-color: transparent;
-  background: transparent;
-  width: 100%;
-}
-
-.grid input.cell:hover {
-  border-color: var(--border);
-}
-
 .grid .empty {
   text-align: center;
   color: var(--muted);
@@ -860,10 +850,6 @@ table.grid {
   cursor: move;
 }
 
-.resize-handle {
-  cursor: nwse-resize;
-}
-
 .zoom-val {
   width: 44px;
   text-align: center;
@@ -1162,13 +1148,6 @@ table.grid {
 }
 
 /* ================= Designer: toolbar & shortcut ================= */
-.tool-sep {
-  width: 1px;
-  height: 22px;
-  background: var(--border);
-  margin: 0 2px;
-}
-
 /* Designer: petunjuk & shortcut bisa dilipat (<details>), tertutup saat Designer dibuka */
 .help-box {
   margin-top: 18px;
