@@ -47,7 +47,7 @@ export default function LoginPage({ mode, message, onDone }: Props) {
 
         {mode === 'waiting' ? (
           <p className="login-note">
-            Menunggu backend… Jalankan di folder <code>label-print-backend</code>: <code>uvicorn main:app --port 3100</code>
+            Menunggu backend… Jalankan di folder <code>label-print-backend</code>: <code>uvicorn main:app --host 0.0.0.0 --port 3100</code>
           </p>
         ) : (
           <>

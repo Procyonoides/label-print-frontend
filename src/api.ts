@@ -1,8 +1,12 @@
 import type { CategoryCount, CodeEntry, Codes, DataRow, Kind, Template } from './types'
 
 // Semua pemanggilan ke backend FastAPI dikumpulkan di sini.
-// Alamat bisa diganti lewat file .env: VITE_API_URL=http://server:3100
-export const API_URL: string = import.meta.env.VITE_API_URL ?? 'http://127.0.0.1:3100'
+// Default: komputer yang sama dengan alamat halaman, port 3100
+// (dibuka di http://192.168.5.117:5173 → backend http://192.168.5.117:3100),
+// jadi PC lain di jaringan otomatis memanggil backend di PC server, bukan di PC-nya sendiri.
+// Bisa diganti lewat file .env: VITE_API_URL=http://server:3100
+export const API_URL: string =
+  import.meta.env.VITE_API_URL ?? `${window.location.protocol}//${window.location.hostname}:3100`
 
 // ---------- Token login ----------
 // Disimpan di sessionStorage: hilang saat browser/tab ditutup → otomatis logout (PC dipakai bergantian).
