@@ -4,7 +4,7 @@ import { createBarcode, createCode, deleteBarcode, deleteCode, getCodes, getForm
 import type { BarcodeInput, CodeInput, CodeKind } from '../api'
 import { useBarcodes, useDataSummary } from '../lib/useBarcodes'
 import { live } from '../lib/live'
-import type { Notify } from '../App'
+import type { Notify } from '../lib/useToast'
 
 type Tab = 'data' | 'models' | 'colors'
 const EMPTY_CODES: Codes = { productions: [], models: [], colors: [], sizes: [] }

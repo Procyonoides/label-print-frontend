@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { changePassword, createUser, getUsers, updateUser } from '../api'
 import type { Role, User, UserFull } from '../api'
-import type { Notify } from '../App'
+import type { Notify } from '../lib/useToast'
 import { useLive } from '../lib/live'
 
 export function AccountSection({ user, notify }: { user: User; notify: Notify }) {

@@ -1,35 +1,41 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, DragEvent, PointerEvent as RPointerEvent } from 'react'
-import type { DataField, ElementType, LabelElement, Template, TemplateCategory } from '../types'
-import { barcodeLayout, DOTS_PER_MM } from '../lib/barcode'
+import type { ElementType, LabelElement, Template, TemplateCategory } from '../types'
 import { LABEL_H_MM, LABEL_W_MM, renderTemplate } from '../lib/labelRaster'
 import { ElementShape } from '../components/LabelSvg'
 import { usePrinterSettings } from '../lib/printSettings'
 import PrintSettingsFields from '../components/PrintSettingsFields'
-import type { Notify } from '../App'
+import type { Notify } from '../lib/useToast'
 import { readImageFile } from '../lib/image'
 import { HANDLES, resizeBox } from '../lib/resize'
 import type { Box, Handle } from '../lib/resize'
-import { naturalTextWidth, textStretch } from '../lib/text'
 import { qcPassTemplate } from '../lib/qcTemplate'
 import { deleteTemplateApi, getTemplates, printTemplate, saveTemplate } from '../api'
 import type { User } from '../api'
 import { live, onBeforeLogout, useLive } from '../lib/live'
-import {
-  CATEGORIES,
-  DATA_FIELDS,
-  fieldLabel,
-  loadSample,
-  matchName,
-  resolveEl,
-  saveSample,
-  templateCategory,
-  withCategory,
-} from '../lib/labelData'
+import { CATEGORIES, loadSample, matchName, saveSample, templateCategory, withCategory } from '../lib/labelData'
 import type { LabelData } from '../lib/labelData'
+import {
+  alignEls,
+  ALIGNS,
+  boundsOf,
+  boxFrom,
+  cleanGroups,
+  cloneEls,
+  insideBox,
+  makeEl,
+  now,
+  round2,
+  sameIds,
+  scaleEls,
+  uid,
+  unitOf,
+  withGroups,
+} from './designer/elements'
+import type { AlignMode } from './designer/elements'
+import { loadFromServer, saveKey, shortTime } from './designer/templates'
+import { ElementProps, NumField, SelectionProps } from './designer/PropertyPanels'
 
-const LEGACY_KEY = 'templates' // dulu template disimpan di localStorage browser
-const LEGACY_BACKUP_KEY = 'templates-browser-lama' // salinan setelah dipindah ke database
 const SAVE_DELAY = 600 // ms: tunggu berhenti mengedit dulu baru simpan ke server
 const GRID_KEY = 'designer-grid'
 const TAB_KEY = 'designer-tab' // tab daftar template terakhir (barcode / sticker)
@@ -39,9 +45,6 @@ const PAD = 4 // margin di sekitar label di canvas (mm)
 const ZOOM_100 = 7 // 7 px per mm dianggap 100%
 const clampZoom = (z: number) => Math.max(2, Math.min(14, Math.round(z * 10) / 10))
 
-const uid = () => Math.random().toString(36).slice(2, 10)
-const now = () => new Date().toISOString()
-const round2 = (n: number) => Math.round(n * 100) / 100
 const millis = () => Date.now() // dipakai di event handler (undo), bukan saat render
 
 // ---------- Pengaturan grid ----------
@@ -58,236 +61,6 @@ function loadGrid(): GridSettings {
   } catch {
     return { snap: true, size: 1, show: true }
   }
-}
-
-// ---------- Template bawaan ----------
-function makeEl(type: ElementType, patch: Partial<LabelElement> = {}): LabelElement {
-  const base: Record<ElementType, Partial<LabelElement>> = {
-    text: { x: 5, y: 5, w: 40, h: 10, text: 'TEKS', align: 'C' },
-    barcode: { x: 5, y: 40, w: 40, h: 14, text: 'HR4CFNAC003T' },
-    box: { x: 3, y: 3, w: 44, h: 64, thickness: 0.6 },
-    ellipse: { x: 10, y: 20, w: 30, h: 30, thickness: 0.6 },
-    line: { x: 3, y: 35, w: 44, h: 0.5 },
-    image: { x: 10, y: 10, w: 30, h: 30, keepRatio: true, threshold: 50 },
-  }
-  const el: LabelElement = { id: uid(), type, x: 0, y: 0, w: 10, h: 10, text: '', align: 'L', thickness: 0.5, ...base[type], ...patch }
-  // teks baru: lebar kotak = lebar alami teks (lebar huruf 100%)
-  if (type === 'text' && patch.w === undefined) el.w = round2(naturalTextWidth(el.text, el.h))
-  return el
-}
-
-// Teks tegak: "panjang" teks = tinggi kotak, tinggi huruf = lebar kotak
-const textLen = (el: LabelElement) => (el.vertical ? el.h : el.w)
-const textSize = (el: LabelElement) => (el.vertical ? el.w : el.h)
-
-// ubah panjang teks, sisi patokan (align) tetap di tempat. Tegak: kiri = bawah (awal teks), kanan = atas
-function textLenPatch(el: LabelElement, len: number): Partial<LabelElement> {
-  if (!el.vertical) return { w: len, x: anchorX(el, len) }
-  const y = el.align === 'L' ? el.y + el.h - len : el.align === 'C' ? el.y + (el.h - len) / 2 : el.y
-  return { h: len, y: round2(y) }
-}
-
-// Ubah isi teks tapi pertahankan "lebar huruf" (hasil tarik/gepeng) dan titik patokan (align)
-function textEditPatch(el: LabelElement, text: string): Partial<LabelElement> {
-  if (el.type !== 'text') return { text }
-  const stretch = el.text ? textStretch(el.text, textLen(el), textSize(el)) : 1
-  const len = Math.max(0.5, round2(naturalTextWidth(text, textSize(el)) * stretch))
-  return { text, ...textLenPatch(el, len) }
-}
-
-// Ubah tinggi huruf. Teks tetap: panjang ikut supaya lebar huruf % tetap. Teks dari data: hanya kotaknya.
-function textSizePatch(el: LabelElement, size: number): Partial<LabelElement> {
-  const sizePatch = el.vertical ? { w: size } : { h: size }
-  if (el.field) return sizePatch
-  const len = round2((textLen(el) * size) / textSize(el))
-  return { ...sizePatch, ...textLenPatch(el, len) }
-}
-
-// Putar teks mendatar ↔ tegak, titik tengahnya tetap
-function toggleVertical(el: LabelElement): Partial<LabelElement> {
-  const cx = el.x + el.w / 2
-  const cy = el.y + el.h / 2
-  return { vertical: el.vertical ? undefined : true, w: el.h, h: el.w, x: round2(cx - el.h / 2), y: round2(cy - el.w / 2) }
-}
-
-// posisi x baru saat lebar berubah, supaya sisi patokan (kiri/tengah/kanan) tetap di tempat
-function anchorX(el: LabelElement, newW: number): number {
-  if (el.align === 'C') return round2(el.x + (el.w - newW) / 2)
-  if (el.align === 'R') return round2(el.x + el.w - newW)
-  return el.x
-}
-
-const centered = (el: LabelElement, labelW: number) => ({ ...el, x: round2((labelW - el.w) / 2) })
-
-// ---------- Pilih banyak & grup ----------
-// Grup = elemen-elemen dengan groupId sama (grup tidak bertingkat).
-
-// Kotak pembungkus beberapa elemen
-function boundsOf(els: LabelElement[]): Box {
-  const x1 = Math.min(...els.map((e) => e.x))
-  const y1 = Math.min(...els.map((e) => e.y))
-  const x2 = Math.max(...els.map((e) => e.x + e.w))
-  const y2 = Math.max(...els.map((e) => e.y + e.h))
-  return { x: round2(x1), y: round2(y1), w: round2(x2 - x1), h: round2(y2 - y1) }
-}
-
-const boxFrom = (x0: number, y0: number, x1: number, y1: number): Box => ({
-  x: Math.min(x0, x1),
-  y: Math.min(y0, y1),
-  w: Math.abs(x1 - x0),
-  h: Math.abs(y1 - y0),
-})
-
-const insideBox = (e: LabelElement, b: Box) => e.x >= b.x && e.y >= b.y && e.x + e.w <= b.x + b.w && e.y + e.h <= b.y + b.h
-
-const sameIds = (a: string[], b: string[]) => a.length === b.length && a.every((id) => b.includes(id))
-
-// "Satu unit" yang terpilih saat elemen diklik: elemen itu sendiri, atau seluruh anggota grupnya
-const unitOf = (els: LabelElement[], el: LabelElement) =>
-  el.groupId ? els.filter((e) => e.groupId === el.groupId).map((e) => e.id) : [el.id]
-
-// pilihan + anggota lain dari grup yang ikut terpilih
-function withGroups(els: LabelElement[], ids: string[]): string[] {
-  const groups = new Set(els.filter((e) => ids.includes(e.id) && e.groupId).map((e) => e.groupId))
-  return els.filter((e) => ids.includes(e.id) || (!!e.groupId && groups.has(e.groupId))).map((e) => e.id)
-}
-
-// grup yang tinggal 1 anggota (sisanya dihapus/dipindah) → bukan grup lagi
-function cleanGroups(els: LabelElement[]): LabelElement[] {
-  const count = new Map<string, number>()
-  for (const e of els) if (e.groupId) count.set(e.groupId, (count.get(e.groupId) ?? 0) + 1)
-  return els.map((e) => (e.groupId && count.get(e.groupId) === 1 ? { ...e, groupId: undefined } : e))
-}
-
-// Salinan elemen (id baru), digeser dx/dy mm. Grup yang ikut disalin jadi grup baru.
-function cloneEls(els: LabelElement[], dx: number, dy: number): LabelElement[] {
-  const groups = new Map<string, string>()
-  return els.map((e) => {
-    let groupId = e.groupId
-    if (groupId) {
-      if (!groups.has(groupId)) groups.set(groupId, uid())
-      groupId = groups.get(groupId)
-    }
-    return { ...e, id: uid(), groupId, x: round2(e.x + dx), y: round2(e.y + dy) }
-  })
-}
-
-// Ubah ukuran beberapa elemen sekaligus: posisi & ukurannya ikut skala kotak pembungkus.
-// Tebal garis (kotak, elips, garis) tidak ikut berubah, seperti CorelDRAW.
-function scaleEls(els: LabelElement[], from: Box, to: Box): Map<string, Partial<LabelElement>> {
-  const sx = from.w > 0 ? to.w / from.w : 1
-  const sy = from.h > 0 ? to.h / from.h : 1
-  const out = new Map<string, Partial<LabelElement>>()
-  for (const e of els) {
-    let x = to.x + (e.x - from.x) * sx
-    let y = to.y + (e.y - from.y) * sy
-    let w = e.w * sx
-    let h = e.h * sy
-    if (e.type === 'line') {
-      // garis: panjangnya ikut skala, tebalnya tetap (yang ikut skala posisi garis tengahnya)
-      if (e.w >= e.h) {
-        h = e.h
-        y = to.y + (e.y + e.h / 2 - from.y) * sy - e.h / 2
-      } else {
-        w = e.w
-        x = to.x + (e.x + e.w / 2 - from.x) * sx - e.w / 2
-      }
-    }
-    out.set(e.id, { x: round2(x), y: round2(y), w: Math.max(0.1, round2(w)), h: Math.max(0.1, round2(h)) })
-  }
-  return out
-}
-
-// ---------- Ratakan ----------
-type AlignMode = 'left' | 'hcenter' | 'right' | 'top' | 'vcenter' | 'bottom'
-
-// key = shortcut keyboard, sama dengan CorelDRAW
-const ALIGNS: { mode: AlignMode; key: string; label: string }[] = [
-  { mode: 'left', key: 'L', label: 'Rata kiri' },
-  { mode: 'hcenter', key: 'C', label: 'Rata tengah kiri-kanan' },
-  { mode: 'right', key: 'R', label: 'Rata kanan' },
-  { mode: 'top', key: 'T', label: 'Rata atas' },
-  { mode: 'vcenter', key: 'E', label: 'Rata tengah atas-bawah' },
-  { mode: 'bottom', key: 'B', label: 'Rata bawah' },
-]
-
-// Geser tiap objek supaya sisi / tengahnya sejajar dengan kotak acuan `to`.
-// Grup dihitung satu objek: bergeser utuh, jarak antar anggotanya tetap.
-function alignEls(els: LabelElement[], how: AlignMode, to: Box): Map<string, Partial<LabelElement>> {
-  const units = new Map<string, LabelElement[]>()
-  for (const e of els) {
-    const key = e.groupId ?? e.id
-    units.set(key, [...(units.get(key) ?? []), e])
-  }
-  const out = new Map<string, Partial<LabelElement>>()
-  for (const members of units.values()) {
-    const b = boundsOf(members)
-    let dx = 0
-    let dy = 0
-    if (how === 'left') dx = to.x - b.x
-    else if (how === 'hcenter') dx = to.x + to.w / 2 - (b.x + b.w / 2)
-    else if (how === 'right') dx = to.x + to.w - (b.x + b.w)
-    else if (how === 'top') dy = to.y - b.y
-    else if (how === 'vcenter') dy = to.y + to.h / 2 - (b.y + b.h / 2)
-    else dy = to.y + to.h - (b.y + b.h)
-    for (const e of members) out.set(e.id, { x: round2(e.x + dx), y: round2(e.y + dy) })
-  }
-  return out
-}
-
-function starterTemplates(): Template[] {
-  // id tetap (bukan acak): kalau tersimpan dua kali (React StrictMode / dua PC bersamaan), tidak jadi dobel
-  const sticker = (name: string, word: string): Template => ({
-    id: `starter-${word.toLowerCase()}`,
-    name,
-    widthMm: LABEL_W_MM,
-    heightMm: LABEL_H_MM,
-    category: 'sticker',
-    updatedAt: now(),
-    elements: [
-      makeEl('box', { x: 2, y: 2, w: LABEL_W_MM - 4, h: LABEL_H_MM - 4, thickness: 0.8 }),
-      centered(makeEl('text', { y: (LABEL_H_MM - 30) / 2, h: 30, text: word, align: 'C' }), LABEL_W_MM),
-    ],
-  })
-  return [sticker('STIKER INF', 'INF'), sticker('STIKER CH', 'CH'), qcPassTemplate('starter-qc')]
-}
-
-// Template lama yang masih tersimpan di localStorage browser ini (sebelum pakai database)
-function readLegacyTemplates(): Template[] {
-  try {
-    const list = JSON.parse(localStorage.getItem(LEGACY_KEY) ?? '[]') as Template[]
-    return Array.isArray(list) ? list : []
-  } catch {
-    return []
-  }
-}
-
-// isi yang disimpan (tanpa updatedAt/updatedBy dari server) → untuk tahu template mana yang berubah
-const saveKey = (t: Template) => JSON.stringify([t.name, t.widthMm, t.heightMm, t.elements, t.category ?? null])
-
-// "2026-12-16T14:20:37" → "16/12 14:20"
-const shortTime = (iso: string) => (iso.length >= 16 ? `${iso.slice(8, 10)}/${iso.slice(5, 7)} ${iso.slice(11, 16)}` : '')
-
-// isi template tanpa id (untuk cek apakah dua template sama persis)
-const contentKey = (t: Template) =>
-  JSON.stringify([t.name, t.widthMm, t.heightMm, t.elements.map((e) => ({ ...e, id: '' }))])
-
-// Ambil template dari database. Pertama kali: pindahkan template lama dari browser ini ke database.
-async function loadFromServer(): Promise<{ templates: Template[]; migrated: number }> {
-  const server = await getTemplates()
-  const legacy = readLegacyTemplates()
-  const known = new Set(server.map(contentKey))
-  const ids = new Set(server.map((t) => t.id))
-  // yang sudah ada di database (id sama / isi sama persis) tidak diupload lagi
-  const toUpload = legacy.filter((t) => !ids.has(t.id) && !known.has(contentKey(t)))
-  if (server.length === 0 && toUpload.length === 0) toUpload.push(...starterTemplates())
-  for (const t of toUpload) await saveTemplate(t)
-  if (localStorage.getItem(LEGACY_KEY) !== null) {
-    // simpan salinan, jaga-jaga; tidak dipakai lagi oleh aplikasi
-    localStorage.setItem(LEGACY_BACKUP_KEY, localStorage.getItem(LEGACY_KEY) ?? '')
-    localStorage.removeItem(LEGACY_KEY)
-  }
-  return { templates: [...server, ...toUpload].map(withCategory), migrated: legacy.length ? toUpload.length : 0 }
 }
 
 const SHORTCUTS: [string, string][] = [
@@ -1616,318 +1389,6 @@ function DesignerEditor({
   )
 }
 
-// ---------- Panel properti elemen ----------
-// nama patokan / rata teks: teks tegak dibaca dari bawah, jadi awal teks = bawah
-const alignName = (el: LabelElement, a: 'L' | 'C' | 'R') =>
-  a === 'C' ? 'Tengah' : el.vertical ? (a === 'L' ? 'Bawah' : 'Atas') : a === 'L' ? 'Kiri' : 'Kanan'
-
-const TYPE_NAME: Record<ElementType, string> = {
-  text: 'Teks',
-  barcode: 'Barcode (Code 128)',
-  box: 'Kotak',
-  ellipse: 'Elips',
-  line: 'Garis',
-  image: 'Gambar',
-}
-
-function ElementProps({
-  el,
-  groupSize,
-  onSelectGroup,
-  onChange,
-  onAlign,
-  onDelete,
-  onDuplicate,
-  onLayer,
-  onReplaceImage,
-  sample,
-  onSampleChange,
-}: {
-  el: LabelElement
-  groupSize: number // > 1 = elemen ini anggota grup yang sedang diubah sendirian
-  onSelectGroup: () => void
-  onChange: (p: Partial<LabelElement>) => void
-  onAlign: (how: AlignMode) => void
-  onDelete: () => void
-  onDuplicate: () => void
-  onLayer: (dir: 1 | -1) => void
-  onReplaceImage: () => void
-  sample: LabelData
-  onSampleChange: (f: DataField, v: string) => void
-}) {
-  const field = el.type === 'text' || el.type === 'barcode' ? el.field : undefined
-  const shown = resolveEl(el, sample) // elemen dengan isi contoh data (untuk info barcode)
-  return (
-    <>
-      <div className="panel-title">{TYPE_NAME[el.type]}</div>
-      {groupSize > 1 && (
-        <div className="group-note small">
-          <span>Bagian dari grup ({groupSize} objek)</span>
-          <button onClick={onSelectGroup}>Pilih grup</button>
-        </div>
-      )}
-      {(el.type === 'text' || el.type === 'barcode') && (
-        <label className="field">
-          <span>Sumber isi</span>
-          <select
-            className="field-source"
-            value={field ?? ''}
-            onChange={(e) => onChange({ field: (e.target.value || undefined) as DataField | undefined })}
-          >
-            <option value="">{el.type === 'text' ? 'Teks tetap (diketik)' : 'Data tetap (diketik)'}</option>
-            {DATA_FIELDS.map((f) => (
-              <option key={f.key} value={f.key}>
-                Dari data: {f.label}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      {(el.type === 'text' || el.type === 'barcode') && !field && (
-        <label className="field">
-          <span>{el.type === 'text' ? 'Isi teks' : 'Data barcode'}</span>
-          <input value={el.text} onChange={(e) => onChange(textEditPatch(el, e.target.value.toUpperCase()))} />
-        </label>
-      )}
-      {field && (
-        <>
-          <label className="field">
-            <span>
-              Contoh isi <span className="muted">(untuk preview)</span>
-            </span>
-            <input className="sample-input" value={sample[field]} onChange={(e) => onSampleChange(field, e.target.value.toUpperCase())} />
-          </label>
-          <p className="muted small">
-            Saat dicetak diganti kolom <strong>{fieldLabel(field)}</strong>.
-            {el.type === 'text' && ' Kalau kepanjangan, otomatis dipadatkan.'}
-          </p>
-        </>
-      )}
-      {el.type === 'barcode' && (
-        <label className="check field-check">
-          <input type="checkbox" checked={!el.noText} onChange={(e) => onChange({ noText: e.target.checked ? undefined : true })} />
-          Tampilkan teks di bawah barcode
-        </label>
-      )}
-      {el.type === 'barcode' && shown.text && <BarcodeInfo el={shown} />}
-      {el.type === 'text' && (
-        <div className="field">
-          <span>Arah teks</span>
-          <div className="seg">
-            <button className={!el.vertical ? 'active' : ''} onClick={() => el.vertical && onChange(toggleVertical(el))}>
-              Mendatar
-            </button>
-            <button className={el.vertical ? 'active' : ''} onClick={() => !el.vertical && onChange(toggleVertical(el))} title="Dibaca dari bawah ke atas">
-              Tegak
-            </button>
-          </div>
-        </div>
-      )}
-      {el.type === 'text' && field && (
-        <div className="field">
-          <span>Rata teks di dalam kotak</span>
-          <div className="seg">
-            {(['L', 'C', 'R'] as const).map((a) => (
-              <button key={a} className={el.align === a ? 'active' : ''} onClick={() => onChange({ align: a })}>
-                {alignName(el, a)}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-      {el.type === 'text' && !field && (
-        <>
-          <div className="field">
-            <span>Lebar huruf: {Math.round(textStretch(el.text, textLen(el), textSize(el)) * 100)}% <span className="muted">(100% = normal)</span></span>
-            <button onClick={() => onChange(textLenPatch(el, round2(naturalTextWidth(el.text, textSize(el)))))}>
-              Kembalikan ke 100%
-            </button>
-          </div>
-          <div className="field">
-            <span>Patokan saat isi teks diubah</span>
-            <div className="seg">
-              {(['L', 'C', 'R'] as const).map((a) => (
-                <button key={a} className={el.align === a ? 'active' : ''} onClick={() => onChange({ align: a })}>
-                  {alignName(el, a)}
-                </button>
-              ))}
-            </div>
-          </div>
-        </>
-      )}
-      <AlignButtons toLabel onAlign={onAlign} />
-      <div className="field-row">
-        <NumField label="X (mm)" value={el.x} onChange={(v) => onChange({ x: v })} />
-        <NumField label="Y (mm)" value={el.y} onChange={(v) => onChange({ y: v })} />
-      </div>
-      {el.type === 'text' && el.vertical ? (
-        // teks tegak: lebar kotak = tinggi huruf, tinggi kotak = panjang teks
-        <div className="field-row">
-          <NumField label="Tinggi huruf (mm)" value={el.w} onChange={(v) => onChange(textSizePatch(el, Math.max(0.5, v)))} />
-          <NumField label="Panjang (mm)" value={el.h} onChange={(v) => onChange({ h: Math.max(0.5, v) })} />
-        </div>
-      ) : (
-        <div className="field-row">
-          <NumField label="Lebar (mm)" value={el.w} onChange={(v) => onChange({ w: Math.max(0.5, v) })} />
-          <NumField
-            label={el.type === 'text' ? 'Tinggi huruf (mm)' : 'Tinggi (mm)'}
-            value={el.h}
-            onChange={(v) => {
-              const h = Math.max(0.5, v)
-              onChange(el.type === 'text' ? textSizePatch(el, h) : { h })
-            }}
-          />
-        </div>
-      )}
-      {(el.type === 'box' || el.type === 'ellipse') && (
-        <>
-          <label className="check field-check">
-            <input type="checkbox" checked={!!el.filled} onChange={(e) => onChange({ filled: e.target.checked })} />
-            Isi hitam penuh
-          </label>
-          {!el.filled && (
-            <NumField label="Tebal garis (mm)" value={el.thickness} onChange={(v) => onChange({ thickness: Math.max(0.1, v) })} />
-          )}
-        </>
-      )}
-      {el.type === 'image' && (
-        <>
-          <label className="check field-check">
-            <input type="checkbox" checked={el.keepRatio !== false} onChange={(e) => onChange({ keepRatio: e.target.checked })} />
-            Pertahankan rasio gambar
-          </label>
-          <label className="field">
-            <span>
-              Ambang hitam-putih: {el.threshold ?? 50}
-              <span className="muted"> (geser kanan = lebih hitam)</span>
-            </span>
-            <input
-              type="range"
-              min={5}
-              max={95}
-              value={el.threshold ?? 50}
-              onChange={(e) => onChange({ threshold: Number(e.target.value) })}
-            />
-          </label>
-          <button className="field-btn" onClick={onReplaceImage}>
-            🖼 Ganti gambar…
-          </button>
-        </>
-      )}
-      <div className="btn-row">
-        <button onClick={onDuplicate} title="Ctrl+D">Duplikat</button>
-        <button onClick={() => onLayer(1)} title="Pindah ke depan">▲</button>
-        <button onClick={() => onLayer(-1)} title="Pindah ke belakang">▼</button>
-        <button className="danger" onClick={onDelete} title="Delete">Hapus</button>
-      </div>
-    </>
-  )
-}
-
-// ---------- Panel properti untuk banyak elemen / grup ----------
-function SelectionProps({
-  els,
-  box,
-  isGroup,
-  canGroup,
-  canUngroup,
-  alignToLabel,
-  onAlign,
-  onMove,
-  onGroup,
-  onUngroup,
-  onDuplicate,
-  onLayer,
-  onDelete,
-}: {
-  els: LabelElement[]
-  box: Box
-  isGroup: boolean
-  canGroup: boolean
-  canUngroup: boolean
-  alignToLabel: boolean
-  onAlign: (how: AlignMode) => void
-  onMove: (x: number, y: number) => void
-  onGroup: () => void
-  onUngroup: () => void
-  onDuplicate: () => void
-  onLayer: (dir: 1 | -1) => void
-  onDelete: () => void
-}) {
-  // ringkasan isi pilihan, misal "2 Teks, 1 Kotak"
-  const counts = new Map<ElementType, number>()
-  for (const e of els) counts.set(e.type, (counts.get(e.type) ?? 0) + 1)
-  const summary = [...counts].map(([type, n]) => `${n} ${TYPE_NAME[type]}`).join(', ')
-  return (
-    <>
-      <div className="panel-title">{isGroup ? `Grup (${els.length} objek)` : `${els.length} objek dipilih`}</div>
-      <p className="muted small">{summary}</p>
-      <AlignButtons toLabel={alignToLabel} onAlign={onAlign} />
-      <div className="field-row">
-        <NumField label="X (mm)" value={box.x} onChange={(v) => onMove(v, box.y)} />
-        <NumField label="Y (mm)" value={box.y} onChange={(v) => onMove(box.x, v)} />
-      </div>
-      <p className="muted small">
-        Ukuran {box.w} × {box.h} mm. Tarik node untuk mengubah ukuran semuanya sekaligus (Ctrl = proporsional).
-      </p>
-      <div className="btn-row">
-        <button onClick={onGroup} disabled={!canGroup} title="Ctrl+G">
-          Grup
-        </button>
-        <button onClick={onUngroup} disabled={!canUngroup} title="Ctrl+Shift+G">
-          Pisah grup
-        </button>
-      </div>
-      <div className="btn-row">
-        <button onClick={onDuplicate} title="Ctrl+D">Duplikat</button>
-        <button onClick={() => onLayer(1)} title="Pindah ke depan">▲</button>
-        <button onClick={() => onLayer(-1)} title="Pindah ke belakang">▼</button>
-        <button className="danger" onClick={onDelete} title="Delete">Hapus</button>
-      </div>
-      {isGroup && <p className="muted small">Klik sekali lagi salah satu objek di grup untuk mengubah objek itu saja.</p>}
-    </>
-  )
-}
-
-// Tombol ratakan: kiri / tengah / kanan | atas / tengah / bawah
-function AlignButtons({ toLabel, onAlign }: { toLabel: boolean; onAlign: (how: AlignMode) => void }) {
-  return (
-    <div className="field">
-      <span>{toLabel ? 'Ratakan ke label' : 'Ratakan'}</span>
-      <div className="align-btns">
-        {ALIGNS.map((a) => (
-          <button
-            key={a.mode}
-            data-align={a.mode}
-            title={`${a.label}${toLabel ? ' ke label' : ''} (${a.key})`}
-            aria-label={a.label}
-            onClick={() => onAlign(a.mode)}
-          >
-            <AlignIcon mode={a.mode} />
-          </button>
-        ))}
-      </div>
-    </div>
-  )
-}
-
-// Ikon ratakan: garis = sisi patokan, dua batang = objek yang diratakan.
-// Gambar dibuat untuk kiri/tengah/kanan; atas/tengah/bawah = gambar yang sama dengan x ↔ y ditukar.
-function AlignIcon({ mode }: { mode: AlignMode }) {
-  const vertical = mode === 'top' || mode === 'vcenter' || mode === 'bottom'
-  const side = mode === 'left' || mode === 'top' ? 0 : mode === 'hcenter' || mode === 'vcenter' ? 1 : 2
-  const r = (x: number, y: number, w: number, h: number) =>
-    vertical ? { x: y, y: x, width: h, height: w } : { x, y, width: w, height: h }
-  const barX = (w: number) => [4, 8 - w / 2, 12 - w][side]
-  return (
-    <svg width={16} height={16} viewBox="0 0 16 16" aria-hidden="true">
-      <rect {...r(barX(10), 3, 10, 4)} rx={0.6} fill="currentColor" opacity={0.55} />
-      <rect {...r(barX(6), 9, 6, 4)} rx={0.6} fill="currentColor" opacity={0.55} />
-      <rect {...r([2, 8, 14][side] - 0.75, 1, 1.5, 14)} fill="currentColor" />
-    </svg>
-  )
-}
-
 // Area klik elemen di canvas. Kotak & elips tanpa isi hanya bisa diklik di garisnya (seperti CorelDRAW),
 // jadi klik di dalamnya bisa memilih elemen lain atau menarik kotak pilih. Garis tipis diberi area klik ±8 px.
 function HitArea({ el, zoom }: { el: LabelElement; zoom: number }) {
@@ -1953,27 +1414,4 @@ function HitArea({ el, zoom }: { el: LabelElement; zoom: number }) {
     return <rect x={el.x + (el.w - w) / 2} y={el.y + (el.h - h) / 2} width={w} height={h} fill="transparent" />
   }
   return <rect x={el.x} y={el.y} width={el.w} height={el.h} fill="transparent" />
-}
-
-function NumField({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
-  return (
-    <label className="field">
-      <span>{label}</span>
-      <input type="number" step={0.5} value={value} onChange={(e) => onChange(Number(e.target.value) || 0)} />
-    </label>
-  )
-}
-
-// Info ukuran batang barcode yang akan dicetak + peringatan kalau terlalu tipis untuk di-scan
-function BarcodeInfo({ el }: { el: LabelElement }) {
-  const bc = barcodeLayout(el)
-  if (!bc.bits) return <div className="warn small">Data barcode berisi karakter yang tidak bisa dibuat Code 128</div>
-  const needMm = (m: number) => Math.ceil(((bc.bits.length * m) / DOTS_PER_MM) * 10) / 10
-  if (bc.moduleDots === 0) return <div className="warn small">⚠ Kotak terlalu sempit, barcode tidak bisa dicetak. Lebar minimal {needMm(1)} mm.</div>
-  return (
-    <div className={`small ${bc.moduleDots < 2 ? 'warn' : 'muted'}`}>
-      Batang tipis {bc.moduleDots} titik ({bc.moduleMm} mm), lebar barcode {round2(bc.width)} mm.
-      {bc.moduleDots < 2 && ` ⚠ Terlalu tipis, bisa susah di-scan. Lebarkan kotak ke ≥ ${needMm(2)} mm.`}
-    </div>
-  )
 }

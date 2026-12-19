@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import './App.css'
-import { clearToken, getAuthStatus, getHealth, getMe, getPrinters, getToken, logout, ping, sendPrint, setUnauthorizedHandler } from './api'
+import { clearToken, getAuthStatus, getHealth, getMe, getToken, logout, ping, setUnauthorizedHandler } from './api'
 import type { User } from './api'
 import { live, runBeforeLogout, useLive } from './lib/live'
+import { usePrinters } from './lib/usePrinters'
+import PrinterSelect from './components/PrinterSelect'
+import OnlineButton from './components/OnlineButton'
+import Toast from './components/Toast'
+import { useToast } from './lib/useToast'
 import LoginPage from './pages/LoginPage'
 import PrintPage from './pages/PrintPage'
 import DataPage from './pages/DataPage'
@@ -10,9 +15,6 @@ import DesignerPage from './pages/DesignerPage'
 import SettingsPage from './pages/SettingsPage'
 import type { Theme } from './lib/theme'
 import { applyTheme, loadTheme, saveTheme } from './lib/theme'
-
-export type ToastKind = 'success' | 'error' | 'info'
-export type Notify = (text: string, kind?: ToastKind) => void
 
 type Page = 'print' | 'data' | 'designer' | 'settings'
 
@@ -32,8 +34,6 @@ const LOGOUT_MESSAGES: Record<LogoutReason, string> = {
 const IDLE_WARN_SECONDS = 60 // peringatan muncul sekian detik sebelum logout otomatis
 const PING_EVERY_MS = 60_000 // kabari server bahwa pengguna masih aktif
 
-const PAGE_NAMES: Record<string, string> = { print: 'Print', data: 'Data', designer: 'Designer', settings: 'Pengaturan' }
-
 const PAGES: { id: Page; label: string; icon: string; desc: string }[] = [
   { id: 'print', label: 'Print', icon: '🖨', desc: 'Pilih data, atur copies, lalu cetak label QC PASS' },
   { id: 'data', label: 'Data', icon: '▦', desc: 'Kelola data label, kode model, dan kode warna' },
@@ -41,27 +41,24 @@ const PAGES: { id: Page; label: string; icon: string; desc: string }[] = [
   { id: 'settings', label: 'Pengaturan', icon: '⚙', desc: 'Tema warna, database & backup, info' },
 ]
 
+// "#designer" → 'designer'; teks yang bukan nama halaman → null
+const pageFrom = (s: string | null): Page | null => (PAGES.some((x) => x.id === s) ? (s as Page) : null)
+
 function App() {
   const [auth, setAuth] = useState<AuthState>({ status: 'checking' })
   const [idleMinutes, setIdleMinutes] = useState(15)
   const [idleLeft, setIdleLeft] = useState<number | null>(null) // detik menuju logout otomatis (saat peringatan)
-  const [showOnline, setShowOnline] = useState(false)
   const loggingOut = useRef(false)
   const liveState = useLive()
   const user = auth.status === 'ready' ? auth.user : null
 
   // Halaman awal: dari alamat (#print / #data / #designer), kalau tidak ada pakai yang terakhir dibuka
-  const [page, setPage] = useState<Page>(() => {
-    const valid = (p: string | null) => PAGES.some((x) => x.id === p)
-    const fromHash = window.location.hash.slice(1)
-    const saved = localStorage.getItem('page')
-    return (valid(fromHash) ? fromHash : valid(saved) ? saved : 'print') as Page
-  })
-  const [printers, setPrinters] = useState<string[]>([])
-  const [printer, setPrinter] = useState('')
+  const [page, setPage] = useState<Page>(
+    () => pageFrom(window.location.hash.slice(1)) ?? pageFrom(localStorage.getItem('page')) ?? 'print',
+  )
+  const { printers, printer, choosePrinter, loadPrinters } = usePrinters()
   const [backendOk, setBackendOk] = useState<boolean | null>(null)
-  const [toast, setToast] = useState<{ text: string; kind: ToastKind; id: number } | null>(null)
-  const toastTimer = useRef<number | undefined>(undefined)
+  const { toast, notify, dismiss } = useToast()
   const [theme, setTheme] = useState<Theme>(loadTheme)
 
   // setiap tema berubah: pasang ke halaman & simpan
@@ -69,24 +66,6 @@ function App() {
     applyTheme(theme)
     saveTheme(theme)
   }, [theme])
-
-  const notify: Notify = useCallback((text, kind = 'info') => {
-    window.clearTimeout(toastTimer.current)
-    setToast({ text, kind, id: Date.now() })
-    toastTimer.current = window.setTimeout(() => setToast(null), kind === 'error' ? 8000 : 4000)
-  }, [])
-
-  const loadPrinters = useCallback(() => {
-    getPrinters()
-      .then((list) => {
-        setPrinters(list)
-        const saved = localStorage.getItem('printer')
-        // Default ke ZT411 (printer label QC). ZD411 jangan dipakai untuk label ini.
-        const zt411 = list.find((p) => p.includes('ZT411'))
-        setPrinter(saved && list.includes(saved) ? saved : (zt411 ?? list[0] ?? ''))
-      })
-      .catch(() => setPrinters([]))
-  }, [])
 
   // Cek backend tiap 10 detik; daftar printer dimuat saat backend hidup & sudah login
   const userId = user?.id
@@ -149,7 +128,6 @@ function App() {
     live.stop()
     clearToken()
     setIdleLeft(null)
-    setShowOnline(false)
     setAuth({ status: 'login', message: LOGOUT_MESSAGES[reason] || detail })
     loggingOut.current = false
   }, [])
@@ -208,25 +186,28 @@ function App() {
     }
   }, [userId, idleMinutes, doLogout])
 
+  // Pindah halaman lewat menu samping → tambah satu langkah di riwayat browser (pushState),
+  // supaya tombol Back/Forward browser bisa kembali ke halaman sebelumnya.
   const choosePage = (p: Page) => {
+    if (p === page) return
     setPage(p)
     localStorage.setItem('page', p)
-    window.history.replaceState(null, '', `#${p}`)
+    window.history.pushState(null, '', `#${p}`)
   }
 
-  const choosePrinter = (p: string) => {
-    setPrinter(p)
-    localStorage.setItem('printer', p)
-  }
-
-  const handleTestPrint = async () => {
-    try {
-      await sendPrint('/api/print-test', { printer })
-      notify('Print test (KIRI/KANAN) terkirim', 'success')
-    } catch (e) {
-      notify((e as Error).message, 'error')
+  // Back/Forward browser (atau #halaman diketik di address bar) → ikut pindah halaman.
+  // Alamat awal tanpa #halaman → dilengkapi tanpa menambah riwayat (replaceState).
+  useEffect(() => {
+    if (window.location.hash.slice(1) !== page) window.history.replaceState(null, '', `#${page}`)
+    const onPop = () => {
+      const p = pageFrom(window.location.hash.slice(1))
+      if (!p) return
+      setPage(p)
+      localStorage.setItem('page', p)
     }
-  }
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [page])
 
   const current = PAGES.find((p) => p.id === page) ?? PAGES[0]
 
@@ -239,17 +220,12 @@ function App() {
           message={auth.status === 'login' ? auth.message : undefined}
           onDone={(u) => setAuth({ status: 'ready', user: u })}
         />
-        {toast && (
-          <div key={toast.id} className={`toast ${toast.kind}`} onClick={() => setToast(null)}>
-            {toast.text}
-          </div>
-        )}
+        <Toast toast={toast} onClose={dismiss} />
       </>
     )
   }
 
   const isAdmin = user.role === 'admin'
-  const online = liveState.presence
 
   return (
     <div className="app">
@@ -280,55 +256,16 @@ function App() {
             <div className="muted small">{current.desc}</div>
           </div>
           <div className="spacer" />
-          <label className="printer-select">
-            <span>Printer</span>
-            <select value={printer} onChange={(e) => choosePrinter(e.target.value)} disabled={printers.length === 0}>
-              {printers.length === 0 && <option value="">— tidak ada —</option>}
-              {printers.map((p) => (
-                <option key={p} value={p}>
-                  {p}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button onClick={loadPrinters} title="Muat ulang daftar printer" disabled={!backendOk}>
-            ⟳
-          </button>
-          <button onClick={handleTestPrint} disabled={!printer || !backendOk} title="Cetak kotak KIRI/KANAN untuk cek posisi">
-            Tes printer
-          </button>
+          <PrinterSelect
+            printers={printers}
+            printer={printer}
+            onChange={choosePrinter}
+            onReload={loadPrinters}
+            backendOk={backendOk}
+            notify={notify}
+          />
           <div className="topbar-sep" />
-          <div className="online-wrap">
-            <button
-              className={`online-btn ${liveState.connected ? '' : 'off'}`}
-              onClick={() => setShowOnline((v) => !v)}
-              title={liveState.connected ? 'Siapa saja yang sedang online' : 'Status live terputus, mencoba menyambung lagi…'}
-            >
-              <span className={`dot ${liveState.connected ? 'ok' : 'bad'}`} />
-              {liveState.connected ? `${online.length} online` : 'Offline'}
-            </button>
-            {showOnline && (
-              <div className="online-pop panel" onMouseLeave={() => setShowOnline(false)}>
-                <div className="panel-title">Sedang online</div>
-                {online.length === 0 && <div className="muted small">Tidak tersambung</div>}
-                {online.map((p) => (
-                  <div key={p.connId} className="online-row">
-                    <span className="avatar">{p.name.slice(0, 1).toUpperCase()}</span>
-                    <div>
-                      <div>
-                        <strong>{p.name}</strong>
-                        {p.connId === liveState.connId && <span className="muted small"> (kamu)</span>}
-                        {p.role === 'admin' && <span className="role-badge">admin</span>}
-                      </div>
-                      <div className="muted small">
-                        {p.editingName ? `✎ mengedit ${p.editingName}` : PAGE_NAMES[p.page] ?? '—'}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+          <OnlineButton />
           <div className="user-chip" title={`Login sebagai ${user.username}`}>
             <span className="avatar">{user.name.slice(0, 1).toUpperCase()}</span>
             <span>
@@ -349,7 +286,7 @@ function App() {
         {backendOk === false && (
           <div className="banner">
             Backend tidak bisa dihubungi. Jalankan di folder <code>label-print-backend</code>:{' '}
-            <code>uvicorn main:app --port 3100</code>
+            <code>uvicorn main:app --host 0.0.0.0 --port 3100</code>
           </div>
         )}
 
@@ -361,11 +298,7 @@ function App() {
         </main>
       </div>
 
-      {toast && (
-        <div key={toast.id} className={`toast ${toast.kind}`} onClick={() => setToast(null)}>
-          {toast.text}
-        </div>
-      )}
+      <Toast toast={toast} onClose={dismiss} />
     </div>
   )
 }

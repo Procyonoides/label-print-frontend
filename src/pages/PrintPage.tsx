@@ -11,7 +11,7 @@ import { live } from '../lib/live'
 import PrintSettingsFields from '../components/PrintSettingsFields'
 import { usePrinterSettings } from '../lib/printSettings'
 import { useBarcodes, useDataSummary } from '../lib/useBarcodes'
-import type { Notify } from '../App'
+import type { Notify } from '../lib/useToast'
 
 type Props = {
   printer: string
