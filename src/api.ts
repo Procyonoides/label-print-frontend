@@ -1,4 +1,5 @@
 import type { CategoryCount, CodeEntry, Codes, DataRow, Kind, Template } from './types'
+import { agentPrint } from './lib/agent'
 
 // Semua pemanggilan ke backend FastAPI dikumpulkan di sini.
 // Default: komputer yang sama dengan alamat halaman, port 3100
@@ -125,19 +126,38 @@ export async function getPrinters(): Promise<string[]> {
   return (await (await request('/api/printers')).json()).printers
 }
 
-// Kirim request print. Melempar Error berisi pesan yang siap ditampilkan.
-export async function sendPrint(path: string, body: object): Promise<void> {
-  await request(path, jsonBody('POST', body))
+// Jalur print, dipilih usePrinters saat memuat daftar printer:
+//   'server' → POST /api/print-x: server membuat ZPL & mengirim ke printer di PC server
+//   'agent'  → POST /api/zpl/x (body sama): server hanya membuat ZPL, lalu browser mengirimnya
+//              ke print agent di PC ini (printer di PC ini)
+export type PrintVia = 'server' | 'agent'
+let printVia: PrintVia = 'server'
+export const setPrintVia = (v: PrintVia) => {
+  printVia = v
+}
+
+type PrintBody = { printer: string } & Record<string, unknown>
+
+async function doPrint<T>(path: string, body: PrintBody): Promise<T> {
+  if (printVia === 'server') return (await request(path, jsonBody('POST', body))).json()
+  const result = await (await request(path.replace('/api/print-', '/api/zpl/'), jsonBody('POST', body))).json()
+  await agentPrint(body.printer, result.zpl)
+  return result
+}
+
+// Kirim request print (path = /api/print-…). Melempar Error berisi pesan yang siap ditampilkan.
+export async function sendPrint(path: string, body: PrintBody): Promise<void> {
+  await doPrint(path, body)
 }
 
 // Label custom dari Designer (gambar dibuat di browser, lib/labelRaster.ts)
-export async function printTemplate(body: object): Promise<{ rows: number }> {
-  return (await request('/api/print-template', jsonBody('POST', body))).json()
+export async function printTemplate(body: PrintBody): Promise<{ rows: number }> {
+  return doPrint('/api/print-template', body)
 }
 
 // Banyak label dari template Designer + data (halaman Print): tiap label = satu gambar + copies
-export async function printLabels(body: object): Promise<{ labels: number; rows: number; bytes: number }> {
-  return (await request('/api/print-labels', jsonBody('POST', body))).json()
+export async function printLabels(body: PrintBody): Promise<{ labels: number; rows: number; bytes: number }> {
+  return doPrint('/api/print-labels', body)
 }
 
 // ---------- Template desain (database) ----------

@@ -1,22 +1,31 @@
 import { useCallback, useState } from 'react'
-import { getPrinters } from '../api'
+import { getPrinters, setPrintVia } from '../api'
+import { agentHealth, agentPrinters } from './agent'
+
+// Dari mana daftar printer & lewat mana print dikirim
+export type PrintRoute = { via: 'agent'; computer: string; version: string } | { via: 'server' }
 
 // Daftar printer + printer yang dipilih (diingat per komputer di localStorage 'printer').
-// Sumber daftar sekarang backend (printer di PC server); nanti (roadmap 9) bisa dari print agent di PC ini.
+// Print agent jalan di PC ini → printer di PC ini (lewat agent); kalau tidak → printer di PC server.
 export function usePrinters() {
   const [printers, setPrinters] = useState<string[]>([])
   const [printer, setPrinter] = useState('')
+  const [route, setRoute] = useState<PrintRoute>({ via: 'server' })
 
-  const loadPrinters = useCallback(() => {
-    getPrinters()
-      .then((list) => {
-        setPrinters(list)
-        const saved = localStorage.getItem('printer')
-        // Default ke ZT411 (printer label QC). ZD411 jangan dipakai untuk label ini.
-        const zt411 = list.find((p) => p.includes('ZT411'))
-        setPrinter(saved && list.includes(saved) ? saved : (zt411 ?? list[0] ?? ''))
-      })
-      .catch(() => setPrinters([]))
+  const loadPrinters = useCallback(async () => {
+    const agent = await agentHealth()
+    try {
+      const list = agent ? await agentPrinters() : await getPrinters()
+      setPrintVia(agent ? 'agent' : 'server')
+      setRoute(agent ? { via: 'agent', ...agent } : { via: 'server' })
+      setPrinters(list)
+      const saved = localStorage.getItem('printer')
+      // Default ke ZT411 (printer label QC). ZD411 jangan dipakai untuk label ini.
+      const zt411 = list.find((p) => p.includes('ZT411'))
+      setPrinter(saved && list.includes(saved) ? saved : (zt411 ?? list[0] ?? ''))
+    } catch {
+      setPrinters([])
+    }
   }, [])
 
   const choosePrinter = useCallback((p: string) => {
@@ -24,5 +33,5 @@ export function usePrinters() {
     localStorage.setItem('printer', p)
   }, [])
 
-  return { printers, printer, choosePrinter, loadPrinters }
+  return { printers, printer, route, choosePrinter, loadPrinters }
 }

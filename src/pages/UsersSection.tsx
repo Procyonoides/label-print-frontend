@@ -101,8 +101,9 @@ export function UsersSection({ user, notify }: { user: User; notify: Notify }) {
     <section className="panel settings-card">
       <h2>Pengguna</h2>
       <p className="muted small">
-        Admin: semua fitur. Pengguna: print, lihat data, buat & edit template (tidak bisa hapus template, ubah data,
-        backup/restore, atau kelola pengguna). Login berakhir sendiri kalau tidak ada aktivitas atau browser ditutup.
+        Admin: semua fitur. Pengguna: print, tambah/edit/hapus data & kode model/warna, buat & edit template (tidak
+        bisa hapus template, backup/restore/import, ambil alih kunci, atau kelola pengguna). Login berakhir sendiri
+        kalau tidak ada aktivitas atau browser ditutup.
       </p>
 
       <div className="table-wrap users-table">
