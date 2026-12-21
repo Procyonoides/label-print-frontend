@@ -409,12 +409,22 @@ function CodeTable({ title, items }: { title: string; items: CodeEntry[] }) {
       return words.every((w) => hay.includes(w))
     })
   }, [items, search])
-  const VISIBLE = 300 // daftar warna ±1.300 baris: tampilkan sebagian, sisanya lewat cari
+  // daftar warna ±1.300 baris: digambar per 300 supaya cepat, tombol "Tampilkan lagi" menambah 300 berikutnya
+  const STEP = 300
+  const [visible, setVisible] = useState(STEP)
 
   return (
     <>
       <div className="toolbar">
-        <input className="search" placeholder={`Cari ${title}…`} value={search} onChange={(e) => setSearch(e.target.value)} />
+        <input
+          className="search"
+          placeholder={`Cari ${title}…`}
+          value={search}
+          onChange={(e) => {
+            setSearch(e.target.value)
+            setVisible(STEP)
+          }}
+        />
       </div>
       <div className="table-wrap">
         <table className="grid">
@@ -426,7 +436,7 @@ function CodeTable({ title, items }: { title: string; items: CodeEntry[] }) {
             </tr>
           </thead>
           <tbody>
-            {list.slice(0, VISIBLE).map((it) => (
+            {list.slice(0, visible).map((it) => (
               <tr key={it.id}>
                 <td>{it.name}</td>
                 <td className="mono">{it.code}</td>
@@ -438,9 +448,13 @@ function CodeTable({ title, items }: { title: string; items: CodeEntry[] }) {
                 <td colSpan={3} className="empty">Tidak ada yang cocok</td>
               </tr>
             )}
-            {list.length > VISIBLE && (
+            {list.length > visible && (
               <tr>
-                <td colSpan={3} className="empty">{fmt(list.length - VISIBLE)} lagi — persempit pencarian</td>
+                <td colSpan={3} className="empty">
+                  <button onClick={() => setVisible((v) => v + STEP)}>
+                    Tampilkan {fmt(Math.min(STEP, list.length - visible))} lagi ({fmt(list.length - visible)} belum tampil)
+                  </button>
+                </td>
               </tr>
             )}
           </tbody>

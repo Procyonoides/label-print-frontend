@@ -23,6 +23,9 @@ type SearchField = NonNullable<BarcodeQuery['field']>
 // Pilihan template: QC PASS layout lama (ZPL hardcode label_qc.py, cadangan) atau template Designer
 const QC_OLD = 'qc-lama'
 const TEMPLATE_KEY = 'print-template'
+// Filter production (diingat per browser). Belum pernah memilih → HSK R (permintaan user 2026-12-21). '' = semua
+const PRODUCTION_KEY = 'print-production'
+const DEFAULT_PRODUCTION = 'HSK R'
 const yieldUi = () => new Promise((r) => setTimeout(r)) // beri kesempatan browser menggambar ulang (progress)
 
 function toLabel(r: DataRow): QcLabel {
@@ -32,6 +35,7 @@ function toLabel(r: DataRow): QcLabel {
 export default function PrintPage({ printer, notify }: Props) {
   const [category, setCategory] = useState(() => localStorage.getItem('category') ?? 'BLOKER')
   const [kind, setKind] = useState<Kind>(() => (localStorage.getItem('print-kind') === 'P' ? 'P' : 'G'))
+  const [production, setProduction] = useState(() => localStorage.getItem(PRODUCTION_KEY) ?? DEFAULT_PRODUCTION)
   const [search, setSearch] = useState('')
   const [field, setField] = useState<SearchField>('all')
   // baris yang dicentang disimpan lengkap (bukan hanya id), karena bisa tidak tampil lagi setelah cari lain
@@ -92,10 +96,17 @@ export default function PrintPage({ printer, notify }: Props) {
     !!template &&
     (Math.min(template.widthMm, template.heightMm) > LABEL_W_MM || Math.max(template.widthMm, template.heightMm) > LABEL_H_MM)
 
-  const summary = useDataSummary()
+  // production pilihan sudah tidak ada di data (mis. setelah import ulang) → tampilkan semua (pilihan tetap diingat)
+  const summary = useDataSummary(production)
+  const prod = summary.production
+  const chooseProduction = (p: string) => {
+    setProduction(p)
+    localStorage.setItem(PRODUCTION_KEY, p)
+  }
   const { rows: filtered, total, loading, error, hasMore, loadMore } = useBarcodes({
     kind,
     category,
+    production: prod,
     q: search.trim(),
     field,
   })
@@ -248,6 +259,21 @@ export default function PrintPage({ printer, notify }: Props) {
         </div>
 
         <div className="toolbar">
+          <select
+            className="prod-select"
+            value={prod}
+            onChange={(e) => chooseProduction(e.target.value)}
+            title="Filter production (dari data hasil import Excel). Centang yang sudah dipilih tidak hilang."
+          >
+            <option value="">Semua production</option>
+            {summary.productions.map((p) => (
+              <option key={p.name} value={p.name}>
+                {p.name}
+              </option>
+            ))}
+            {/* sebelum daftar dimuat, pilihan tersimpan tetap tampil */}
+            {prod && !summary.productions.some((p) => p.name === prod) && <option value={prod}>{prod}</option>}
+          </select>
           <div className="seg kind-seg">
             <button className={kind === 'G' ? 'active' : ''} onClick={() => changeCategory(category, 'G')} title="Qty ikat penuh">
               Genap
@@ -365,7 +391,7 @@ export default function PrintPage({ printer, notify }: Props) {
           </span>
           <span>
             Dicentang <b>{job.length}</b> baris data
-            {hiddenChecked > 0 && <span className="muted"> ({hiddenChecked} tersembunyi oleh pencarian)</span>}
+            {hiddenChecked > 0 && <span className="muted"> ({hiddenChecked} tidak tampil karena filter/pencarian)</span>}
           </span>
         </div>
       </section>

@@ -41,6 +41,8 @@ export type CodeEntry = { id: number; name: string; code: string; longName: stri
 export type SizeEntry = { label: string; codeGenap: string | null; codePecahan: string | null }
 export type Codes = { productions: CodeEntry[]; models: CodeEntry[]; colors: CodeEntry[]; sizes: SizeEntry[] }
 export type CategoryCount = { name: string; G: number; P: number }
+// production yang ada di data (hasil import Excel) + jumlah baris genap/pecahan
+export type ProductionCount = CategoryCount
 
 // ---- Designer label custom ----
 export type ElementType = 'text' | 'barcode' | 'box' | 'ellipse' | 'line' | 'image'

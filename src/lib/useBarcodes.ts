@@ -3,7 +3,7 @@ import type { Dispatch, SetStateAction } from 'react'
 import { getBarcodes, getDataSummary } from '../api'
 import type { BarcodeQuery } from '../api'
 import { live } from './live'
-import type { CategoryCount, DataRow } from '../types'
+import type { CategoryCount, DataRow, ProductionCount } from '../types'
 
 const PAGE = 200 // baris per pengambilan; "Muat lebih banyak" mengambil 200 berikutnya
 
@@ -84,23 +84,32 @@ export function useBarcodes(filter: Filter) {
   }
 }
 
-// Daftar kategori + jumlah baris genap/pecahan (untuk tab kategori)
-export function useDataSummary() {
+// Daftar kategori + jumlah baris genap/pecahan (untuk tab kategori) + daftar production di data.
+// production diisi → jumlah per kategori hanya untuk production itu (filter halaman Print).
+// Production itu tidak ada di data (mis. setelah import ulang) → dianggap semua; `production` hasil = yang dipakai.
+export function useDataSummary(production = '') {
   const [categories, setCategories] = useState<CategoryCount[]>([])
+  const [productions, setProductions] = useState<ProductionCount[]>([])
   const [error, setError] = useState('')
+  const [missing, setMissing] = useState<string | null>(null)
+  const used = production && production === missing ? '' : production
   const reload = useCallback(() => {
-    getDataSummary()
-      .then((c) => {
-        setCategories(c)
+    getDataSummary(used)
+      .then((s) => {
+        const has = (name: string) => s.productions.some((p) => p.name === name)
+        if (used && !has(used)) return setMissing(used) // → dimuat ulang tanpa filter
+        if (missing && has(missing)) setMissing(null) // muncul lagi di data → filter dipakai lagi
+        setCategories(s.categories)
+        setProductions(s.productions)
         setError('')
       })
       .catch((e: Error) => setError(e.message))
-  }, [])
+  }, [used, missing])
   useEffect(() => {
     reload()
     return live.onMessage((m) => {
       if (m.type === 'data-changed' || m.type === 'templates-reloaded') reload()
     })
   }, [reload])
-  return { categories, error, reload }
+  return { categories, productions, production: used, error, reload }
 }

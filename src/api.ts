@@ -1,4 +1,4 @@
-import type { CategoryCount, Codes, DataRow, Kind, Template } from './types'
+import type { CategoryCount, Codes, DataRow, Kind, ProductionCount, Template } from './types'
 import { agentPrint } from './lib/agent'
 import type { LblResult } from './lib/lblImport'
 
@@ -228,14 +228,17 @@ export async function importTemplates(templates: Template[], mode: 'merge' | 're
 export type BarcodeQuery = {
   kind: Kind
   category: string
+  production?: string // '' / tidak diisi = semua production
   q?: string
   field?: 'all' | 'model' | 'color' | 'size' | 'barcode' | 'production'
   status?: 'all' | 'problem'
   offset?: number
   limit?: number
 }
-export async function getDataSummary(): Promise<CategoryCount[]> {
-  return (await (await request('/api/data/summary')).json()).categories
+// production diisi → jumlah per kategori hanya menghitung production itu
+export async function getDataSummary(production = ''): Promise<{ categories: CategoryCount[]; productions: ProductionCount[] }> {
+  const q = production ? `?production=${encodeURIComponent(production)}` : ''
+  return (await request(`/api/data/summary${q}`)).json()
 }
 
 export async function getBarcodes(query: BarcodeQuery, signal?: AbortSignal): Promise<{ total: number; rows: DataRow[] }> {
