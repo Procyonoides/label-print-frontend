@@ -59,9 +59,11 @@ export type LabelElement = {
   field?: DataField // teks/barcode: isi diambil dari kolom data ini (seperti variable di ZebraDesigner)
   align: 'L' | 'C' | 'R'
   vertical?: boolean // teks tegak, dibaca dari bawah ke atas (lebar kotak = tinggi huruf, tinggi kotak = panjang teks)
+  flip?: boolean // teks diputar 180° di tengah kotaknya: tegak → dibaca dari atas ke bawah, mendatar → terbalik
   noText?: boolean // barcode tanpa teks di bawah batang (teksnya bisa dibuat elemen teks sendiri)
   thickness: number // tebal garis kotak/elips (mm)
   filled?: boolean // kotak/elips diisi hitam penuh
+  radius?: number // kotak: jari-jari sudut membulat (mm); kosong/0 = sudut siku
   src?: string // gambar (data URL PNG)
   keepRatio?: boolean // gambar: pertahankan perbandingan lebar-tinggi
   threshold?: number // gambar: ambang hitam-putih 0–100 (makin besar makin banyak hitam)

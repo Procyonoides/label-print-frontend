@@ -36,7 +36,7 @@ const PING_EVERY_MS = 60_000 // kabari server bahwa pengguna masih aktif
 
 const PAGES: { id: Page; label: string; icon: string; desc: string }[] = [
   { id: 'print', label: 'Print', icon: '🖨', desc: 'Pilih data, atur copies, lalu cetak label QC PASS' },
-  { id: 'data', label: 'Data', icon: '▦', desc: 'Kelola data label, kode model, dan kode warna' },
+  { id: 'data', label: 'Data', icon: '▦', desc: 'Data label & kode dari Excel template barcode' },
   { id: 'designer', label: 'Designer', icon: '✎', desc: 'Buat & simpan label custom (INF, CH, dll)' },
   { id: 'settings', label: 'Pengaturan', icon: '⚙', desc: 'Tema warna, database & backup, info' },
 ]

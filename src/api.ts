@@ -1,5 +1,6 @@
-import type { CategoryCount, CodeEntry, Codes, DataRow, Kind, Template } from './types'
+import type { CategoryCount, Codes, DataRow, Kind, Template } from './types'
 import { agentPrint } from './lib/agent'
+import type { LblResult } from './lib/lblImport'
 
 // Semua pemanggilan ke backend FastAPI dikumpulkan di sini.
 // Default: komputer yang sama dengan alamat halaman, port 3100
@@ -194,6 +195,16 @@ export async function downloadBackup(): Promise<{ blob: Blob; filename: string }
   return { blob: await res.blob(), filename }
 }
 
+// Baca file ZebraDesigner .lbl di server → objek dalam mm (disusun jadi template oleh lib/lblImport.ts)
+export async function importLbl(file: File): Promise<LblResult> {
+  const res = await request('/api/templates/import-lbl', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream' },
+    body: file,
+  })
+  return res.json()
+}
+
 export async function restoreBackup(file: File): Promise<{ autoBackup: string }> {
   const res = await request('/api/db/restore', {
     method: 'POST',
@@ -223,9 +234,6 @@ export type BarcodeQuery = {
   offset?: number
   limit?: number
 }
-// isi baris yang dikirim saat tambah/ubah (kolom lain diisi server)
-export type BarcodeInput = Pick<DataRow, 'kind' | 'category' | 'production' | 'model' | 'color' | 'size' | 'qty' | 'item' | 'paint' | 'barcode'>
-
 export async function getDataSummary(): Promise<CategoryCount[]> {
   return (await (await request('/api/data/summary')).json()).categories
 }
@@ -236,41 +244,51 @@ export async function getBarcodes(query: BarcodeQuery, signal?: AbortSignal): Pr
   return (await request(`/api/data/barcodes?${params}`, { signal })).json()
 }
 
-export async function createBarcode(row: BarcodeInput): Promise<DataRow> {
-  return (await request('/api/data/barcodes', jsonBody('POST', row))).json()
-}
-
-export async function updateBarcode(id: number, row: BarcodeInput): Promise<DataRow> {
-  return (await request(`/api/data/barcodes/${id}`, jsonBody('PUT', row))).json()
-}
-
-export async function deleteBarcode(id: number): Promise<void> {
-  await request(`/api/data/barcodes/${id}`, { method: 'DELETE' })
-}
-
-// barcode menurut rumus untuk isian yang sedang diketik; missing = kode yang belum terdaftar
-export async function getFormula(
-  row: Pick<DataRow, 'kind' | 'production' | 'model' | 'color' | 'size' | 'qty'>,
-  signal?: AbortSignal,
-): Promise<{ barcode: string | null; missing: string[] }> {
-  return (await request('/api/data/formula', { ...jsonBody('POST', row), signal })).json()
-}
-
 export async function getCodes(): Promise<Codes> {
   return (await request('/api/data/codes')).json()
 }
 
-export type CodeKind = 'models' | 'colors'
-export type CodeInput = Pick<CodeEntry, 'name' | 'code' | 'longName' | 'brand'>
-
-export async function createCode(kind: CodeKind, c: CodeInput): Promise<CodeEntry> {
-  return (await request(`/api/data/codes/${kind}`, jsonBody('POST', c))).json()
+// ---------- Import Excel TEMPLATE BARCODE (halaman Data, semua pengguna) ----------
+export type ImportKind = 'G' | 'P'
+export type ImportUpload = { id: string; name: string; sizeBytes: number; kind: ImportKind; categories: string[]; rowsEstimate: number }
+export type ImportResult = {
+  backup: string | null
+  rows: Partial<Record<ImportKind, number>>
+  categories: { kind: ImportKind; name: string; rows: number }[]
+  codes: Record<'productions' | 'models' | 'colors' | 'sizes', { new: number; changed: number }>
+  problems: Partial<Record<ImportKind, number>>
+}
+export type ImportJob = {
+  state: 'idle' | 'running' | 'done' | 'error'
+  by?: string
+  startedAt?: string
+  finishedAt?: string
+  message?: string
+  rows?: number
+  rowsEstimate?: number
+  files?: { name: string; kind: ImportKind }[]
+  result?: ImportResult
+  error?: string
+}
+export type ImportStatus = {
+  job: ImportJob
+  last: { at: string; by: string; files: { name: string; kind: ImportKind }[]; rows: Partial<Record<ImportKind, number>> } | null
 }
 
-export async function updateCode(kind: CodeKind, id: number, c: CodeInput): Promise<CodeEntry & { renamedRows: number }> {
-  return (await request(`/api/data/codes/${kind}/${id}`, jsonBody('PUT', c))).json()
+// file dikirim mentah, lalu dicek server (GENAP/PECAHAN, sheet DATA & LIST)
+export async function uploadImportFile(file: File): Promise<ImportUpload> {
+  const res = await request(`/api/data/import-excel/upload?name=${encodeURIComponent(file.name)}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream' },
+    body: file,
+  })
+  return res.json()
 }
 
-export async function deleteCode(kind: CodeKind, id: number): Promise<void> {
-  await request(`/api/data/codes/${kind}/${id}`, { method: 'DELETE' })
+export async function startImport(ids: string[]): Promise<ImportJob> {
+  return (await request('/api/data/import-excel/start', jsonBody('POST', { files: ids }))).json()
+}
+
+export async function getImportStatus(): Promise<ImportStatus> {
+  return (await request('/api/data/import-excel/status')).json()
 }

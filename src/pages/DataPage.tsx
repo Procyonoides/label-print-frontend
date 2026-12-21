@@ -1,23 +1,32 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { ChangeEvent } from 'react'
 import type { CodeEntry, Codes, DataRow, Kind } from '../types'
-import { createBarcode, createCode, deleteBarcode, deleteCode, getCodes, getFormula, updateBarcode, updateCode } from '../api'
-import type { BarcodeInput, CodeInput, CodeKind } from '../api'
+import { getCodes, getImportStatus, startImport, uploadImportFile } from '../api'
+import type { ImportKind, ImportStatus, ImportUpload } from '../api'
 import { useBarcodes, useDataSummary } from '../lib/useBarcodes'
 import { live } from '../lib/live'
 import type { Notify } from '../lib/useToast'
 
+// Keputusan user 2026-12-21 ("Plan A"): Excel TEMPLATE BARCODE = sumber utama data.
+// Halaman ini hanya untuk melihat & mencari; data & kode diperbarui lewat tombol Import Excel (semua pengguna).
+
 type Tab = 'data' | 'models' | 'colors'
 const EMPTY_CODES: Codes = { productions: [], models: [], colors: [], sizes: [] }
+const KIND_NAME: Record<ImportKind, string> = { G: 'GENAP', P: 'PECAHAN' }
 
 const fmt = (n: number) => n.toLocaleString('id-ID')
-const shortDate = (iso: string | null) =>
+const shortDate = (iso: string | null | undefined) =>
   iso ? new Date(iso).toLocaleString('id-ID', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' }) : ''
+const fileSize = (bytes: number) =>
+  bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toLocaleString('id-ID', { maximumFractionDigits: 1 })} MB`
 
 export default function DataPage({ notify }: { notify: Notify }) {
   const [tab, setTab] = useState<Tab>('data')
   const [codes, setCodes] = useState<Codes>(EMPTY_CODES)
+  const imp = useImportStatus(notify)
+  const [showImport, setShowImport] = useState(false)
 
-  // daftar kode dipakai untuk pilihan isian & tab kode; dimuat ulang kalau PC lain mengubahnya
+  // daftar kode untuk tab kode; dimuat ulang setelah import / restore
   const loadCodes = useCallback(() => {
     getCodes()
       .then(setCodes)
@@ -30,6 +39,7 @@ export default function DataPage({ notify }: { notify: Notify }) {
     })
   }, [loadCodes])
 
+  const job = imp.status?.job
   return (
     <div className="data-page panel">
       <div className="sub-tabs">
@@ -42,187 +52,256 @@ export default function DataPage({ notify }: { notify: Notify }) {
         <button className={tab === 'colors' ? 'active' : ''} onClick={() => setTab('colors')}>
           Kode warna <span className="count">{fmt(codes.colors.length)}</span>
         </button>
+        <div className="spacer" />
+        <button className="btn-primary import-btn" onClick={() => setShowImport(true)}>
+          📥 Import Excel
+        </button>
       </div>
-      {tab === 'data' && <DataTable codes={codes} notify={notify} />}
-      {tab === 'models' && <CodeTable kind="models" title="model" items={codes.models} onChanged={loadCodes} notify={notify} />}
-      {tab === 'colors' && <CodeTable kind="colors" title="warna" items={codes.colors} onChanged={loadCodes} notify={notify} />}
+      {job?.state === 'running' && !showImport && (
+        <div className="import-banner">
+          <span>
+            ⏳ <strong>{job.by}</strong> sedang mengimport Excel ({job.message?.replace(/…$/, '')}
+            {!!job.rows && `, ${fmt(job.rows)} baris`}). Data diperbarui otomatis setelah selesai.
+          </span>
+          <button onClick={() => setShowImport(true)}>Lihat</button>
+        </div>
+      )}
+      {tab === 'data' && <DataTable last={imp.status?.last ?? null} />}
+      {tab === 'models' && <CodeTable title="model" items={codes.models} />}
+      {tab === 'colors' && <CodeTable title="warna" items={codes.colors} />}
+      {showImport && <ImportDialog imp={imp} onClose={() => setShowImport(false)} />}
     </div>
   )
 }
 
-// ---------------- Tabel data label ----------------
-type Draft = BarcodeInput & { id: number | null } // id null = baris baru
-type FormulaResult = { barcode: string | null; missing: string[] }
+// ---------------- Status import (dipakai tombol, banner & dialog) ----------------
+type ImportState = ReturnType<typeof useImportStatus>
 
-// item default dari kategori: GOODSOLE (RETURN) → GOODSOLE
-const itemOf = (category: string) => category.replace(/\s*\(.*\)\s*$/, '')
+function useImportStatus(notify: Notify) {
+  const [status, setStatus] = useState<ImportStatus | null>(null)
+  const mine = useRef(false) // import dimulai dari tab ini → hasilnya sudah tampil di dialog, tidak perlu toast
+  const refresh = useCallback(() => {
+    getImportStatus()
+      .then(setStatus)
+      .catch(() => {})
+  }, [])
+  useEffect(() => {
+    refresh()
+    return live.onMessage((m) => {
+      if (m.type !== 'data-import') return
+      refresh()
+      // import oleh orang lain selesai → kabari (yang mengimport sendiri melihat hasilnya di dialog)
+      if (m.state === 'done' && !mine.current) notify(`Data diperbarui dari Excel oleh ${String(m.by)}`, 'success')
+      if (m.state !== 'running') mine.current = false
+    })
+  }, [refresh, notify])
+  // selama import jalan: tanya progres tiap detik
+  const running = status?.job.state === 'running'
+  useEffect(() => {
+    if (!running) return
+    const t = window.setInterval(refresh, 1000)
+    return () => window.clearInterval(t)
+  }, [running, refresh])
+  const markMine = () => {
+    mine.current = true
+  }
+  return { status, refresh, markMine }
+}
 
-function DataTable({ codes, notify }: { codes: Codes; notify: Notify }) {
+// ---------------- Dialog import Excel ----------------
+function ImportDialog({ imp, onClose }: { imp: ImportState; onClose: () => void }) {
+  const summary = useDataSummary()
+  const [files, setFiles] = useState<ImportUpload[]>([])
+  const [uploading, setUploading] = useState('')
+  const [error, setError] = useState('')
+  const [started, setStarted] = useState(false) // import dimulai dari dialog ini → tampilkan hasilnya
+  const job = imp.status?.job
+  const running = job?.state === 'running'
+  const totals = useMemo(
+    () => ({
+      G: summary.categories.reduce((n, c) => n + c.G, 0),
+      P: summary.categories.reduce((n, c) => n + c.P, 0),
+    }),
+    [summary.categories],
+  )
+
+  // Esc menutup dialog (import tetap jalan di server)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !uploading && onClose()
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [onClose, uploading])
+
+  const choose = async (e: ChangeEvent<HTMLInputElement>) => {
+    const list = Array.from(e.target.files ?? [])
+    e.target.value = '' // supaya file yang sama bisa dipilih lagi
+    setError('')
+    for (const f of list) {
+      setUploading(f.name)
+      try {
+        const u = await uploadImportFile(f)
+        setFiles((prev) => [...prev.filter((x) => x.kind !== u.kind), u].sort((a, b) => a.kind.localeCompare(b.kind)))
+      } catch (err) {
+        setError(`${f.name}: ${(err as Error).message}`)
+      }
+    }
+    setUploading('')
+  }
+
+  const start = async () => {
+    setError('')
+    try {
+      imp.markMine()
+      await startImport(files.map((f) => f.id))
+      setStarted(true)
+      setFiles([])
+      imp.refresh()
+    } catch (err) {
+      setError((err as Error).message)
+      if ((err as Error).message.includes('kedaluwarsa')) setFiles([])
+    }
+  }
+
+  let body
+  if (running) {
+    const pct = job.rowsEstimate ? Math.min(99, Math.round(((job.rows ?? 0) / job.rowsEstimate) * 100)) : 0
+    body = (
+      <>
+        <p>
+          {job.by} sedang mengimport {job.files?.map((f) => KIND_NAME[f.kind]).join(' + ')} (mulai {shortDate(job.startedAt)}).
+          File besar butuh ±1–2 menit. Dialog boleh ditutup, import tetap jalan.
+        </p>
+        <div className="progress">
+          <div style={{ width: `${pct}%` }} />
+        </div>
+        <p className="muted small">
+          {job.message} {!!job.rows && `· ${fmt(job.rows)} dari ±${fmt(job.rowsEstimate ?? 0)} baris`}
+        </p>
+      </>
+    )
+  } else if (started && job?.state === 'done' && job.result) {
+    const r = job.result
+    const c = r.codes
+    body = (
+      <>
+        <p className="import-ok">✓ Import selesai. Semua PC sudah memakai data baru.</p>
+        <table className="import-result">
+          <tbody>
+            {(Object.keys(r.rows) as ImportKind[]).map((k) => (
+              <tr key={k}>
+                <td>{KIND_NAME[k]}</td>
+                <td className="num">{fmt(r.rows[k] ?? 0)} baris</td>
+                <td className="muted">
+                  {r.categories.filter((x) => x.kind === k).map((x) => `${x.name} ${fmt(x.rows)}`).join(' · ')}
+                </td>
+              </tr>
+            ))}
+            <tr>
+              <td>Kode baru</td>
+              <td colSpan={2}>
+                {c.models.new} model · {c.colors.new} warna · {c.sizes.new} size · {c.productions.new} production
+              </td>
+            </tr>
+            <tr>
+              <td>Kode berubah</td>
+              <td colSpan={2}>
+                {c.models.changed} model · {c.colors.changed} warna · {c.sizes.changed} size · {c.productions.changed} production
+              </td>
+            </tr>
+            <tr>
+              <td>Bermasalah</td>
+              <td colSpan={2}>
+                {(Object.keys(r.problems) as ImportKind[]).map((k) => `${KIND_NAME[k]} ${fmt(r.problems[k] ?? 0)}`).join(' · ')}{' '}
+                <span className="muted">(barcode beda dari rumus / kode belum ada di LIST; tetap disimpan apa adanya)</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        {r.backup && <p className="muted small">Data sebelum import disimpan di backup: {r.backup}</p>}
+      </>
+    )
+  } else {
+    const failed = started && job?.state === 'error'
+    body = (
+      <>
+        {failed && <p className="import-err">✗ {job.error}. Data lama tidak berubah.</p>}
+        <p>
+          Pilih file Excel <strong>TEMPLATE BARCODE GENAP</strong> dan/atau <strong>PECAHAN</strong> (.xlsx). Semua sheet DATA
+          dan sheet LIST (kode model, warna, size) ikut dibaca.
+        </p>
+        <label className={`btn file-btn ${uploading ? 'disabled' : ''}`}>
+          {uploading ? `Mengupload ${uploading}…` : 'Pilih file Excel…'}
+          <input type="file" accept=".xlsx" multiple hidden disabled={!!uploading} onChange={choose} />
+        </label>
+        {files.length > 0 && (
+          <ul className="import-files">
+            {files.map((f) => (
+              <li key={f.id}>
+                <span className={`badge ${f.kind === 'G' ? 'ok' : 'warn'}`}>{KIND_NAME[f.kind]}</span> {f.name}{' '}
+                <span className="muted small">
+                  · {fileSize(f.sizeBytes)} · {f.categories.length} sheet · ±{fmt(f.rowsEstimate)} baris
+                </span>
+                <button className="link" onClick={() => setFiles((p) => p.filter((x) => x.id !== f.id))} title="Batal pilih">
+                  ✕
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {files.length > 0 && (
+          <div className="import-warn">
+            ⚠ Akan <strong>mengganti</strong>{' '}
+            {files.map((f) => `semua ${fmt(totals[f.kind])} baris ${KIND_NAME[f.kind]}`).join(' dan ')} dengan isi file.
+            {files.length === 1 && ` Data ${KIND_NAME[files[0].kind === 'G' ? 'P' : 'G']} tidak disentuh.`} Kode dari sheet LIST
+            ditambah/diperbarui. Database di-backup otomatis dulu.
+          </div>
+        )}
+      </>
+    )
+  }
+
+  return (
+    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && !uploading && onClose()}>
+      <div className="modal" role="dialog" aria-label="Import Excel">
+        <div className="modal-title">📥 Import Excel TEMPLATE BARCODE</div>
+        {body}
+        {error && <p className="import-err">{error}</p>}
+        <div className="modal-actions">
+          {!running && !(started && job?.state === 'done') && (
+            <button className="btn-primary" onClick={start} disabled={files.length === 0 || !!uploading}>
+              Mulai import
+            </button>
+          )}
+          <button onClick={onClose} disabled={!!uploading}>
+            {running || (started && job?.state === 'done') ? 'Tutup' : 'Batal'}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ---------------- Tabel data label (hanya lihat & cari) ----------------
+function DataTable({ last }: { last: ImportStatus['last'] }) {
   const [kind, setKind] = useState<Kind>(() => (localStorage.getItem('data-kind') === 'P' ? 'P' : 'G'))
   const [category, setCategory] = useState(() => localStorage.getItem('data-category') ?? 'BLOKER')
   const [search, setSearch] = useState('')
   const [onlyProblem, setOnlyProblem] = useState(false)
   const summary = useDataSummary()
-  const { rows, setRows, total, setTotal, loading, error, hasMore, loadMore } = useBarcodes({
+  const { rows, total, loading, error, hasMore, loadMore } = useBarcodes({
     kind,
     category,
     q: search.trim(),
     status: onlyProblem ? 'problem' : 'all',
   })
 
-  const [draft, setDraft] = useState<Draft | null>(null)
-  const [autoBarcode, setAutoBarcode] = useState(false) // barcode baris baru ikut rumus sampai diketik manual
-  const [formula, setFormula] = useState<FormulaResult | null>(null)
-  const [saving, setSaving] = useState(false)
-
   const changeView = (c: string, k: Kind) => {
-    if (draft && !confirm('Batalkan perubahan yang belum disimpan?')) return
-    setDraft(null)
     setCategory(c)
     setKind(k)
     localStorage.setItem('data-category', c)
     localStorage.setItem('data-kind', k)
   }
-
-  // hitung barcode menurut rumus (di server) setiap isian draft berubah
-  const formulaKey = draft ? JSON.stringify([draft.kind, draft.production, draft.model, draft.color, draft.size, draft.qty]) : ''
-  useEffect(() => {
-    if (!formulaKey) return
-    const [k, production, model, color, size, qty] = JSON.parse(formulaKey)
-    const ctrl = new AbortController()
-    const t = window.setTimeout(() => {
-      getFormula({ kind: k, production, model, color, size, qty }, ctrl.signal)
-        .then((f) => {
-          setFormula(f)
-          if (autoBarcode && f.barcode) setDraft((d) => (d ? { ...d, barcode: f.barcode! } : d))
-        })
-        .catch(() => {})
-    }, 250)
-    return () => {
-      window.clearTimeout(t)
-      ctrl.abort()
-    }
-  }, [formulaKey, autoBarcode])
-
-  const startEdit = (r: DataRow) => {
-    setDraft({ id: r.id, kind: r.kind, category: r.category, production: r.production, model: r.model, color: r.color,
-      size: r.size, qty: r.qty, item: r.item, paint: r.paint, barcode: r.barcode })
-    setAutoBarcode(false)
-    setFormula(null)
-  }
-
-  const addRow = () => {
-    // isian awal meniru baris pertama yang tampil (production/model/warna biasanya sama), kecuali size & barcode
-    const ref = rows[0]
-    setDraft({
-      id: null, kind, category,
-      production: ref?.production ?? codes.productions[0]?.name ?? '',
-      model: ref?.model ?? '', color: ref?.color ?? '', size: '',
-      qty: kind === 'G' ? (ref?.qty ?? 10) : 1,
-      item: ref?.item || itemOf(category), paint: ref?.paint || '-', barcode: '',
-    })
-    setAutoBarcode(true)
-    setFormula(null)
-  }
-
-  const cancelEdit = () => setDraft(null)
-
-  const saveEdit = async () => {
-    if (!draft) return
-    const { id, ...body } = draft
-    if (!body.model.trim() || !body.color.trim() || !body.size.trim()) return notify('Model, color, dan size wajib diisi', 'error')
-    if (!body.barcode.trim()) return notify('Barcode masih kosong (kode model/warna/size belum terdaftar?)', 'error')
-    setSaving(true)
-    try {
-      if (id === null) {
-        const row = await createBarcode(body)
-        setRows((prev) => [row, ...prev])
-        setTotal((t) => t + 1)
-        notify(`Ditambahkan: ${row.barcode}`, 'success')
-      } else {
-        const row = await updateBarcode(id, body)
-        setRows((prev) => prev.map((r) => (r.id === id ? row : r)))
-        notify(`Disimpan: ${row.barcode}`, 'success')
-      }
-      setDraft(null)
-      summary.reload()
-    } catch (e) {
-      notify((e as Error).message, 'error')
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const removeRow = async (r: DataRow) => {
-    if (!confirm(`Hapus ${r.model} / ${r.color} / size ${r.size} (${r.barcode})?`)) return
-    try {
-      await deleteBarcode(r.id)
-      setRows((prev) => prev.filter((x) => x.id !== r.id))
-      setTotal((t) => t - 1)
-      summary.reload()
-      notify(`Dihapus: ${r.barcode}`, 'success')
-    } catch (e) {
-      notify((e as Error).message, 'error')
-    }
-  }
-
-  const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => (d ? { ...d, [k]: v } : d))
-  const editing = draft !== null
   const counts = summary.categories.find((c) => c.name === category)
-
-  const editRow = draft && (
-    <tr className="editing">
-      <td>
-        <select value={draft.production} onChange={(e) => set('production', e.target.value)}>
-          {!codes.productions.some((p) => p.name === draft.production) && <option>{draft.production}</option>}
-          {codes.productions.map((p) => (
-            <option key={p.id} value={p.name}>{p.name}</option>
-          ))}
-        </select>
-      </td>
-      <td><input list="dl-models" value={draft.model} onChange={(e) => set('model', e.target.value.toUpperCase())} /></td>
-      <td><input list="dl-colors" value={draft.color} onChange={(e) => set('color', e.target.value.toUpperCase())} /></td>
-      <td><input list="dl-sizes" className="w-sm" value={draft.size} onChange={(e) => set('size', e.target.value.toUpperCase())} /></td>
-      <td>
-        <input className="w-sm" type="number" min={0} value={draft.qty ?? ''} onChange={(e) => set('qty', e.target.value === '' ? null : Number(e.target.value))} />
-      </td>
-      <td><input className="w-sm" value={draft.item} onChange={(e) => set('item', e.target.value.toUpperCase())} /></td>
-      <td><input className="w-sm" value={draft.paint} onChange={(e) => set('paint', e.target.value.toUpperCase())} /></td>
-      <td>
-        <div className="inline">
-          <input
-            className="mono"
-            value={draft.barcode}
-            onChange={(e) => {
-              set('barcode', e.target.value.toUpperCase())
-              setAutoBarcode(false)
-            }}
-          />
-          <button
-            title={formula?.barcode ? `Pakai rumus: ${formula.barcode}` : 'Kode belum terdaftar'}
-            disabled={!formula?.barcode}
-            onClick={() => {
-              set('barcode', formula!.barcode!)
-              setAutoBarcode(true)
-            }}
-          >
-            ƒ
-          </button>
-        </div>
-        {formula && formula.missing.length > 0 && (
-          <div className="hint warn">Belum terdaftar: {formula.missing.join(', ')}</div>
-        )}
-      </td>
-      <td>
-        <Status status={!formula ? null : !formula.barcode ? 'unknown' : formula.barcode === draft.barcode ? 'ok' : 'diff'} formula={formula?.barcode ?? null} />
-      </td>
-      <td />
-      <td className="col-actions">
-        <button className="btn-primary" onClick={saveEdit} disabled={saving}>{saving ? '…' : 'Simpan'}</button>
-        <button onClick={cancelEdit} disabled={saving}>Batal</button>
-      </td>
-    </tr>
-  )
 
   return (
     <>
@@ -244,27 +323,7 @@ function DataTable({ codes, notify }: { codes: Codes; notify: Notify }) {
           <input type="checkbox" checked={onlyProblem} onChange={(e) => setOnlyProblem(e.target.checked)} />
           Hanya yang bermasalah
         </label>
-        <div className="spacer" />
-        <button className="btn-primary" onClick={addRow} disabled={editing}>
-          + Tambah baris
-        </button>
       </div>
-
-      <datalist id="dl-models">
-        {codes.models.map((m) => (
-          <option key={m.id} value={m.name} />
-        ))}
-      </datalist>
-      <datalist id="dl-colors">
-        {codes.colors.map((c) => (
-          <option key={c.id} value={c.name} />
-        ))}
-      </datalist>
-      <datalist id="dl-sizes">
-        {codes.sizes.map((s) => (
-          <option key={s.label} value={s.label} />
-        ))}
-      </datalist>
 
       <div className="table-wrap">
         <table className="grid">
@@ -279,44 +338,30 @@ function DataTable({ codes, notify }: { codes: Codes; notify: Notify }) {
               <th>Paint</th>
               <th>Barcode</th>
               <th>Status</th>
-              <th>Diubah</th>
-              <th className="col-actions"></th>
             </tr>
           </thead>
           <tbody>
-            {draft?.id === null && editRow}
-            {rows.map((r) => {
-              if (draft?.id === r.id) return <Fragment key={r.id}>{editRow}</Fragment>
-              const by = r.updatedBy ?? (r.createdBy !== 'import' ? r.createdBy : null)
-              return (
-                <tr key={r.id} onDoubleClick={() => !editing && startEdit(r)}>
-                  <td>{r.production}</td>
-                  <td>{r.model}</td>
-                  <td>{r.color}</td>
-                  <td>{r.size}</td>
-                  <td className="num">{r.qty ?? ''}</td>
-                  <td>{r.item}</td>
-                  <td>{r.paint}</td>
-                  <td className="mono">{r.barcode || <span className="muted">(kosong)</span>}</td>
-                  <td><Status status={r.status} formula={r.formula} /></td>
-                  <td className="muted small" title={by ? `${by} · ${shortDate(r.updatedAt ?? r.createdAt)}` : 'Dari import Excel'}>
-                    {by ? `${by} · ${shortDate(r.updatedAt ?? r.createdAt)}` : ''}
-                  </td>
-                  <td className="col-actions">
-                    <button onClick={() => startEdit(r)} disabled={editing} title="Edit (atau dobel klik baris)">✎</button>
-                    <button onClick={() => removeRow(r)} disabled={editing} title="Hapus">🗑</button>
-                  </td>
-                </tr>
-              )
-            })}
-            {rows.length === 0 && !draft && (
+            {rows.map((r) => (
+              <tr key={r.id}>
+                <td>{r.production}</td>
+                <td>{r.model}</td>
+                <td>{r.color}</td>
+                <td>{r.size}</td>
+                <td className="num">{r.qty ?? ''}</td>
+                <td>{r.item}</td>
+                <td>{r.paint}</td>
+                <td className="mono">{r.barcode || <span className="muted">(kosong)</span>}</td>
+                <td><Status status={r.status} formula={r.formula} /></td>
+              </tr>
+            ))}
+            {rows.length === 0 && (
               <tr>
-                <td colSpan={11} className="empty">{error || (loading ? 'Memuat…' : 'Tidak ada data')}</td>
+                <td colSpan={9} className="empty">{error || (loading ? 'Memuat…' : 'Tidak ada data')}</td>
               </tr>
             )}
             {hasMore && (
               <tr>
-                <td colSpan={11} className="empty">
+                <td colSpan={9} className="empty">
                   <button onClick={loadMore} disabled={loading}>
                     {loading ? 'Memuat…' : `Muat lebih banyak (${fmt(total - rows.length)} lagi)`}
                   </button>
@@ -336,6 +381,11 @@ function DataTable({ codes, notify }: { codes: Codes; notify: Notify }) {
             {category}: {fmt(counts.G)} genap · {fmt(counts.P)} pecahan
           </span>
         )}
+        <span className="muted import-last">
+          {last
+            ? `Import terakhir: ${last.files.map((f) => KIND_NAME[f.kind]).join(' + ')} oleh ${last.by} · ${shortDate(last.at)}`
+            : 'Belum pernah import lewat aplikasi'}
+        </span>
       </div>
     </>
   )
@@ -345,107 +395,26 @@ function Status({ status, formula }: { status: DataRow['status'] | null; formula
   if (status === null) return <span className="muted small">…</span>
   if (status === 'ok') return <span className="badge ok">BENAR</span>
   if (status === 'diff') return <span className="badge bad" title={`Menurut rumus: ${formula}`}>BEDA</span>
-  return <span className="badge warn" title="Kode model/warna/production/size belum terdaftar di daftar kode">? KODE</span>
+  return <span className="badge warn" title="Kode model/warna/production/size belum ada di sheet LIST">? KODE</span>
 }
 
-// ---------------- Tabel kode model / warna ----------------
-const EMPTY_CODE: CodeInput = { name: '', code: '', longName: '', brand: '' }
-
-function CodeTable({
-  kind,
-  title,
-  items,
-  onChanged,
-  notify,
-}: {
-  kind: CodeKind
-  title: string
-  items: CodeEntry[]
-  onChanged: () => void
-  notify: Notify
-}) {
-  const withBrand = kind === 'models'
+// ---------------- Tabel kode model / warna (hanya lihat & cari; diubah lewat sheet LIST) ----------------
+function CodeTable({ title, items }: { title: string; items: CodeEntry[] }) {
   const [search, setSearch] = useState('')
-  const [form, setForm] = useState<CodeInput>(EMPTY_CODE)
-  const [editId, setEditId] = useState<number | null>(null)
-  const [draft, setDraft] = useState<CodeInput>(EMPTY_CODE)
-  const [busy, setBusy] = useState(false)
-
   const list = useMemo(() => {
     const words = search.trim().toUpperCase().split(/\s+/).filter(Boolean)
     if (words.length === 0) return items
     return items.filter((it) => {
-      const hay = [it.name, it.code, it.longName ?? '', it.brand ?? ''].join(' ').toUpperCase()
+      const hay = [it.name, it.code, it.longName ?? ''].join(' ').toUpperCase()
       return words.every((w) => hay.includes(w))
     })
   }, [items, search])
-  const dupCode = form.code !== '' && items.some((x) => x.code === form.code)
-  const dupName = form.name !== '' && items.some((x) => x.name === form.name)
-
-  const run = async (fn: () => Promise<string>) => {
-    setBusy(true)
-    try {
-      notify(await fn(), 'success')
-      onChanged()
-    } catch (e) {
-      notify((e as Error).message, 'error')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const add = () =>
-    run(async () => {
-      const c = await createCode(kind, form)
-      setForm(EMPTY_CODE)
-      setSearch(c.name)
-      return `Kode ${title} ditambahkan: ${c.name} (${c.code})`
-    })
-
-  const save = (id: number) =>
-    run(async () => {
-      const c = await updateCode(kind, id, draft)
-      setEditId(null)
-      return c.renamedRows > 0 ? `Disimpan. ${fmt(c.renamedRows)} baris data ikut berganti nama ${title}.` : `Disimpan: ${c.name}`
-    })
-
-  const remove = (it: CodeEntry) => {
-    if (!confirm(`Hapus kode ${title} ${it.name} (${it.code})?`)) return
-    run(async () => {
-      await deleteCode(kind, it.id)
-      return `Dihapus: ${it.name}`
-    })
-  }
-
-  const startEdit = (it: CodeEntry) => {
-    setEditId(it.id)
-    setDraft({ name: it.name, code: it.code, longName: it.longName ?? '', brand: it.brand ?? '' })
-  }
-
-  const setF = (k: keyof CodeInput, v: string) => setForm((f) => ({ ...f, [k]: v.toUpperCase() }))
-  const setD = (k: keyof CodeInput, v: string) => setDraft((f) => ({ ...f, [k]: v.toUpperCase() }))
   const VISIBLE = 300 // daftar warna ±1.300 baris: tampilkan sebagian, sisanya lewat cari
-  const cols = withBrand ? 5 : 4
 
   return (
     <>
       <div className="toolbar">
         <input className="search" placeholder={`Cari ${title}…`} value={search} onChange={(e) => setSearch(e.target.value)} />
-        <div className="spacer" />
-        <input className={dupName ? 'invalid' : ''} placeholder={`Nama ${title}`} value={form.name} onChange={(e) => setF('name', e.target.value)} title={dupName ? 'Nama sudah ada' : ''} />
-        <input
-          className={`w-sm mono ${dupCode ? 'invalid' : ''}`}
-          placeholder="Kode"
-          maxLength={3}
-          value={form.code}
-          onChange={(e) => setF('code', e.target.value)}
-          title={dupCode ? 'Kode sudah dipakai' : '3 karakter'}
-        />
-        <input placeholder="Nama panjang (opsional)" value={form.longName ?? ''} onChange={(e) => setF('longName', e.target.value)} />
-        {withBrand && <input className="w-md" placeholder="Brand" value={form.brand ?? ''} onChange={(e) => setF('brand', e.target.value)} />}
-        <button className="btn-primary" onClick={add} disabled={busy || !form.name || form.code.length !== 3 || dupCode || dupName}>
-          + Tambah
-        </button>
       </div>
       <div className="table-wrap">
         <table className="grid">
@@ -454,44 +423,24 @@ function CodeTable({
               <th>Nama {title}</th>
               <th>Kode</th>
               <th>Nama panjang</th>
-              {withBrand && <th>Brand</th>}
-              <th className="col-actions"></th>
             </tr>
           </thead>
           <tbody>
-            {list.slice(0, VISIBLE).map((it) =>
-              editId === it.id ? (
-                <tr key={it.id} className="editing">
-                  <td><input value={draft.name} onChange={(e) => setD('name', e.target.value)} /></td>
-                  <td><input className="w-sm mono" maxLength={3} value={draft.code} onChange={(e) => setD('code', e.target.value)} /></td>
-                  <td><input value={draft.longName ?? ''} onChange={(e) => setD('longName', e.target.value)} /></td>
-                  {withBrand && <td><input className="w-md" value={draft.brand ?? ''} onChange={(e) => setD('brand', e.target.value)} /></td>}
-                  <td className="col-actions">
-                    <button className="btn-primary" onClick={() => save(it.id)} disabled={busy || !draft.name || draft.code.length !== 3}>Simpan</button>
-                    <button onClick={() => setEditId(null)} disabled={busy}>Batal</button>
-                  </td>
-                </tr>
-              ) : (
-                <tr key={it.id} onDoubleClick={() => editId === null && startEdit(it)}>
-                  <td>{it.name}</td>
-                  <td className="mono">{it.code}</td>
-                  <td>{it.longName}</td>
-                  {withBrand && <td>{it.brand ?? <span className="muted">—</span>}</td>}
-                  <td className="col-actions">
-                    <button onClick={() => startEdit(it)} disabled={editId !== null} title="Edit (atau dobel klik baris)">✎</button>
-                    <button onClick={() => remove(it)} disabled={busy || editId !== null} title="Hapus">🗑</button>
-                  </td>
-                </tr>
-              ),
-            )}
+            {list.slice(0, VISIBLE).map((it) => (
+              <tr key={it.id}>
+                <td>{it.name}</td>
+                <td className="mono">{it.code}</td>
+                <td>{it.longName}</td>
+              </tr>
+            ))}
             {list.length === 0 && (
               <tr>
-                <td colSpan={cols} className="empty">Tidak ada yang cocok</td>
+                <td colSpan={3} className="empty">Tidak ada yang cocok</td>
               </tr>
             )}
             {list.length > VISIBLE && (
               <tr>
-                <td colSpan={cols} className="empty">{fmt(list.length - VISIBLE)} lagi — persempit pencarian</td>
+                <td colSpan={3} className="empty">{fmt(list.length - VISIBLE)} lagi — persempit pencarian</td>
               </tr>
             )}
           </tbody>
@@ -501,7 +450,7 @@ function CodeTable({
         <span>
           {fmt(list.length)} dari {fmt(items.length)} kode {title}
         </span>
-        {withBrand && <span className="muted">Brand diisi per model (berlaku untuk semua warnanya)</span>}
+        <span className="muted">Diubah lewat sheet LIST di Excel, lalu Import Excel</span>
       </div>
     </>
   )

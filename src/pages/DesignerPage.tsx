@@ -10,7 +10,9 @@ import { readImageFile } from '../lib/image'
 import { HANDLES, resizeBox } from '../lib/resize'
 import type { Box, Handle } from '../lib/resize'
 import { qcPassTemplate } from '../lib/qcTemplate'
-import { deleteTemplateApi, getTemplates, printTemplate, saveTemplate } from '../api'
+import { boxRadius } from '../lib/shape'
+import { deleteTemplateApi, getTemplates, importLbl, printTemplate, saveTemplate } from '../api'
+import { lblToTemplate } from '../lib/lblImport'
 import type { User } from '../api'
 import { live, onBeforeLogout, useLive } from '../lib/live'
 import { CATEGORIES, loadSample, matchName, saveSample, templateCategory, withCategory } from '../lib/labelData'
@@ -638,6 +640,19 @@ function DesignerEditor({
   // ---- Template ----
   const [newMenu, setNewMenu] = useState(false)
   const newMenuRef = useRef<HTMLDivElement>(null)
+  // ganti nama langsung di daftar template (dobel klik nama / tombol ✎): id template yang sedang diganti namanya
+  const [renaming, setRenaming] = useState<string | null>(null)
+  const [renameText, setRenameText] = useState('')
+  const startRename = (x: Template) => {
+    if (readOnly || x.id !== t.id) return
+    setRenaming(x.id)
+    setRenameText(x.name)
+  }
+  const commitRename = () => {
+    const name = renameText.trim().toUpperCase()
+    if (renaming === t.id && name && name !== t.name) updateTemplate((tp) => ({ ...tp, name }))
+    setRenaming(null)
+  }
   // menu terbuka: klik di luar menu (termasuk canvas) atau Esc → tutup
   useEffect(() => {
     if (!newMenu) return
@@ -668,6 +683,42 @@ function DesignerEditor({
           : { id, name: 'STIKER BARU', widthMm: LABEL_W_MM, heightMm: LABEL_H_MM, category: 'sticker', updatedAt: now(), elements: [] }
     setTemplates((l) => [...l, tp])
     selectTemplate(tp.id, templateCategory(tp))
+  }
+  // Import desain ZebraDesigner (.lbl), bisa banyak file sekaligus → template baru di tab yang sedang dibuka.
+  // File asli tidak diubah; server hanya membacanya (lbl_import.py).
+  const lblInput = useRef<HTMLInputElement>(null)
+  const [importing, setImporting] = useState('')
+  const chooseLbl = () => {
+    setNewMenu(false)
+    lblInput.current?.click()
+  }
+  const onLblFiles = async (e: ChangeEvent<HTMLInputElement>) => {
+    const files = [...(e.target.files ?? [])]
+    e.target.value = '' // file yang sama bisa dipilih lagi
+    if (!files.length) return
+    setQuery('')
+    const made: Template[] = []
+    const problems: string[] = []
+    for (const [k, file] of files.entries()) {
+      setImporting(files.length > 1 ? `${k + 1}/${files.length}` : '…')
+      const name = file.name.replace(/\.lbl$/i, '')
+      try {
+        const { template, notes } = lblToTemplate(await importLbl(file), name, tab)
+        made.push(template)
+        if (notes.length) problems.push(`${name}: ${notes.join('; ')}`)
+      } catch (err) {
+        problems.push(`${name}: ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
+    setImporting('')
+    if (made.length) {
+      setTemplates((l) => [...l, ...made])
+      selectTemplate(made[made.length - 1].id, tab)
+    }
+    const head = made.length ? `${made.length} template diimport dari ZebraDesigner` : 'Tidak ada yang bisa diimport'
+    const failed = made.length < files.length
+    notify(problems.length ? `${head}. ${problems.slice(0, 3).join(' | ')}${problems.length > 3 ? ` (+${problems.length - 3} lagi)` : ''}` : head,
+      failed && !made.length ? 'error' : made.length && !problems.length ? 'success' : 'info')
   }
   // pindah tab → buka template terakhir di tab itu (atau yang pertama); tab kosong → canvas tetap
   const switchTab = (c: TemplateCategory) => {
@@ -957,34 +1008,41 @@ function DesignerEditor({
           aria-label="Cari nama template"
         />
         <div className="tpl-actions">
-          {tab === 'barcode' ? (
-            /* menu: contoh QC PASS / label barcode kosong */
-            <div className="new-menu" ref={newMenuRef}>
-              <button
-                className="btn-primary"
-                onClick={() => setNewMenu((v) => !v)}
-                aria-haspopup="menu"
-                aria-expanded={newMenu}
-                title="Buat template barcode baru: contoh QC PASS atau label kosong"
-              >
-                + Baru
-              </button>
-              {newMenu && (
-                <div className="new-menu-list" role="menu">
-                  <button role="menuitem" onClick={() => newTemplate('qc')}>
-                    QC PASS <span className="muted">(contoh, isi dari data)</span>
-                  </button>
-                  <button role="menuitem" onClick={() => newTemplate('blank')}>
-                    Label barcode kosong <span className="muted">(74 × 50)</span>
-                  </button>
-                </div>
-              )}
-            </div>
-          ) : (
-            <button className="btn-primary" onClick={() => newTemplate('blank')} title="Buat stiker kosong 50 × 74 mm">
-              + Baru
+          {/* menu + Baru: barcode = contoh QC PASS / label kosong; stiker = stiker kosong; keduanya: import .lbl */}
+          <div className="new-menu" ref={newMenuRef}>
+            <button
+              className="btn-primary"
+              onClick={() => setNewMenu((v) => !v)}
+              disabled={!!importing}
+              aria-haspopup="menu"
+              aria-expanded={newMenu}
+              title={tab === 'barcode' ? 'Buat template barcode baru: contoh QC PASS, label kosong, atau import dari ZebraDesigner' : 'Buat stiker baru: kosong atau import dari ZebraDesigner'}
+            >
+              {importing ? `Import ${importing}` : '+ Baru ▾'}
             </button>
-          )}
+            {newMenu && (
+              <div className="new-menu-list" role="menu">
+                {tab === 'barcode' ? (
+                  <>
+                    <button role="menuitem" onClick={() => newTemplate('qc')}>
+                      QC PASS <span className="muted">(contoh, isi dari data)</span>
+                    </button>
+                    <button role="menuitem" onClick={() => newTemplate('blank')}>
+                      Label barcode kosong <span className="muted">(74 × 50)</span>
+                    </button>
+                  </>
+                ) : (
+                  <button role="menuitem" onClick={() => newTemplate('blank')}>
+                    Stiker kosong <span className="muted">(50 × 74)</span>
+                  </button>
+                )}
+                <button role="menuitem" onClick={chooseLbl}>
+                  Import dari ZebraDesigner <span className="muted">(.lbl, bisa banyak)</span>
+                </button>
+              </div>
+            )}
+            <input ref={lblInput} type="file" accept=".lbl" multiple hidden onChange={onLblFiles} />
+          </div>
           <button onClick={duplicateTemplate}>Duplikat</button>
           {isAdmin && (
             <button onClick={deleteTemplate} disabled={lockedByOther} title={lockedByOther ? 'Sedang diedit orang lain' : 'Hapus template (admin)'}>
@@ -1005,10 +1063,31 @@ function DesignerEditor({
             const other = lk && lk.connId !== liveState.connId
             return (
               <li key={x.id} className={x.id === t.id ? 'active' : ''} onClick={() => selectTemplate(x.id, templateCategory(x))}>
-                <span className="tpl-name">
-                  {x.name}
-                  {other && <span className="lock-chip" title={`Sedang diedit ${lk.name}`}>🔒 {lk.name}</span>}
-                </span>
+                {renaming === x.id && x.id === t.id ? (
+                  <input
+                    className="tpl-rename"
+                    value={renameText}
+                    autoFocus
+                    onFocus={(e) => e.currentTarget.select()}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={(e) => setRenameText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') commitRename()
+                      if (e.key === 'Escape') setRenaming(null)
+                    }}
+                    onBlur={commitRename}
+                    aria-label="Nama template baru"
+                  />
+                ) : (
+                  <span
+                    className="tpl-name"
+                    onDoubleClick={() => startRename(x)}
+                    title={x.id === t.id && !readOnly ? 'Dobel klik untuk ganti nama' : undefined}
+                  >
+                    {x.name}
+                    {other && <span className="lock-chip" title={`Sedang diedit ${lk.name}`}>🔒 {lk.name}</span>}
+                  </span>
+                )}
                 <span className="muted small">
                   {x.widthMm}×{x.heightMm} mm · {x.elements.length} elemen
                 </span>
@@ -1018,16 +1097,27 @@ function DesignerEditor({
                   </span>
                 )}
                 {/* template yang dibuka bisa dipindah ke tab lain (tab ikut pindah, bisa di-undo) */}
-                {x.id === t.id && !readOnly && (
-                  <button
-                    className="tpl-move"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      updateTemplate((tp) => ({ ...tp, category: tab === 'barcode' ? 'sticker' : 'barcode' }))
-                    }}
-                  >
-                    Pindah ke {tab === 'barcode' ? 'Stiker' : 'Barcode'} →
-                  </button>
+                {x.id === t.id && !readOnly && renaming !== x.id && (
+                  <span className="tpl-links">
+                    <button
+                      className="tpl-move"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        startRename(x)
+                      }}
+                    >
+                      ✎ Ganti nama
+                    </button>
+                    <button
+                      className="tpl-move"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        updateTemplate((tp) => ({ ...tp, category: tab === 'barcode' ? 'sticker' : 'barcode' }))
+                      }}
+                    >
+                      Pindah ke {tab === 'barcode' ? 'Stiker' : 'Barcode'} →
+                    </button>
+                  </span>
                 )}
               </li>
             )
@@ -1397,7 +1487,14 @@ function HitArea({ el, zoom }: { el: LabelElement; zoom: number }) {
     const t = el.thickness
     const common = { fill: 'none', stroke: 'transparent', strokeWidth: Math.max(t, tol), pointerEvents: 'stroke' } as const
     return el.type === 'box' ? (
-      <rect x={el.x + t / 2} y={el.y + t / 2} width={Math.max(0, el.w - t)} height={Math.max(0, el.h - t)} {...common} />
+      <rect
+        x={el.x + t / 2}
+        y={el.y + t / 2}
+        width={Math.max(0, el.w - t)}
+        height={Math.max(0, el.h - t)}
+        rx={Math.max(0, boxRadius(el) - t / 2)}
+        {...common}
+      />
     ) : (
       <ellipse
         cx={el.x + el.w / 2}

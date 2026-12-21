@@ -747,6 +747,18 @@ table.grid {
   text-decoration: underline;
 }
 
+.tpl-links {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.tpl-rename {
+  font-weight: 600;
+  padding: 2px 6px;
+  margin: -3px -7px 0;
+}
+
 .tpl-list li.tpl-empty {
   cursor: default;
   padding: 10px 4px;
@@ -1602,6 +1614,48 @@ kbd {
   max-height: 320px;
 }
 
+/* Pengaturan → Pengguna: bagian ini setinggi panel; tabel memanjang mengisi sisa ruang (scroll sendiri).
+   Tambah pengguna = tombol di kanan judul → dialog */
+.settings-content > .users-card {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.users-card .users-table {
+  flex: 1;
+  min-height: 140px;
+  max-height: none;
+  border: 1px solid var(--border-soft);
+  border-radius: 6px;
+}
+
+.users-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.users-head .users-add-btn {
+  margin-left: auto;
+}
+
+.modal.modal-sm {
+  width: min(420px, calc(100vw - 40px));
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 10px 12px;
+}
+
+.form-grid label {
+  color: var(--muted);
+}
+
 .users-table .dot {
   display: inline-block;
 }
@@ -1669,4 +1723,152 @@ kbd {
 
 .print-settings label.wide {
   grid-column: 1 / -1;
+}
+
+/* ================= Import Excel (halaman Data) ================= */
+.import-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  font-size: 13px;
+  background: color-mix(in srgb, var(--warn) 14%, var(--panel));
+  border-bottom: 1px solid var(--border);
+}
+
+.import-banner span {
+  flex: 1;
+}
+
+.status-bar .import-last {
+  margin-left: auto;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.modal {
+  width: min(640px, calc(100vw - 40px));
+  max-height: calc(100vh - 40px);
+  overflow: auto;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
+  padding: 18px 20px;
+  font-size: 13px;
+}
+
+.modal p {
+  margin: 0 0 10px;
+}
+
+.modal-title {
+  font-size: 15px;
+  font-weight: 700;
+  margin-bottom: 12px;
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+label.file-btn {
+  display: inline-block;
+  border: 1px solid var(--primary);
+  color: var(--primary-text);
+  background: var(--primary-soft);
+  border-radius: 6px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+
+label.file-btn.disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.import-files {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+
+.import-files li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.import-files li button.link {
+  margin-left: auto;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+}
+
+.import-warn {
+  margin-top: 12px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--warn) 12%, var(--panel));
+  color: var(--text);
+}
+
+.import-ok {
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.import-err {
+  color: var(--bad);
+  font-weight: 600;
+}
+
+.progress {
+  height: 10px;
+  border-radius: 5px;
+  background: var(--surface-3);
+  overflow: hidden;
+  margin: 6px 0;
+}
+
+.progress div {
+  height: 100%;
+  background: var(--primary);
+  transition: width 0.5s;
+}
+
+.import-result {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: 10px;
+}
+
+.import-result td {
+  padding: 5px 8px 5px 0;
+  border-bottom: 1px solid var(--border-soft);
+  vertical-align: top;
+}
+
+.import-result td:first-child {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.import-result td.num {
+  white-space: nowrap;
 }

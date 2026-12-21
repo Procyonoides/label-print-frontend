@@ -113,6 +113,10 @@ export function ElementProps({
               Tegak
             </button>
           </div>
+          <label className="check field-check" title={el.vertical ? 'Tegak dibaca dari atas ke bawah' : 'Tulisan terbalik (kepala di bawah)'}>
+            <input type="checkbox" checked={!!el.flip} onChange={(e) => onChange({ flip: e.target.checked || undefined })} />
+            Putar 180°
+          </label>
         </div>
       )}
       {el.type === 'text' && field && (
@@ -177,8 +181,15 @@ export function ElementProps({
             <input type="checkbox" checked={!!el.filled} onChange={(e) => onChange({ filled: e.target.checked })} />
             Isi hitam penuh
           </label>
-          {!el.filled && (
-            <NumField label="Tebal garis (mm)" value={el.thickness} onChange={(v) => onChange({ thickness: Math.max(0.1, v) })} />
+          {el.type === 'box' ? (
+            <div className="field-row">
+              {!el.filled && (
+                <NumField label="Tebal garis (mm)" value={el.thickness} onChange={(v) => onChange({ thickness: Math.max(0.1, v) })} />
+              )}
+              <NumField label="Sudut bulat (mm)" value={el.radius ?? 0} onChange={(v) => onChange({ radius: Math.max(0, v) })} />
+            </div>
+          ) : (
+            !el.filled && <NumField label="Tebal garis (mm)" value={el.thickness} onChange={(v) => onChange({ thickness: Math.max(0.1, v) })} />
           )}
         </>
       )}

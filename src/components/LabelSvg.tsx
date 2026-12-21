@@ -5,6 +5,7 @@ import BarcodeBars from './BarcodeBars'
 import { barcodeLayout } from '../lib/barcode'
 import { thresholdTable } from '../lib/image'
 import { LABEL_FONT, fontSizeFor, lineBox } from '../lib/text'
+import { boxRadius } from '../lib/shape'
 import { dataTextBox, fieldLabel, resolveEl } from '../lib/labelData'
 import type { LabelData } from '../lib/labelData'
 
@@ -54,7 +55,9 @@ function ShapeOf({ el }: { el: LabelElement }) {
           {el.text}
         </text>
       )
-      return el.vertical ? <g transform={`translate(${el.x} ${el.y + el.h}) rotate(-90)`}>{node}</g> : node
+      const turned = el.vertical ? <g transform={`translate(${el.x} ${el.y + el.h}) rotate(-90)`}>{node}</g> : node
+      // putar 180° di tengah kotak (sama dengan cetak)
+      return el.flip ? <g transform={`rotate(180 ${el.x + el.w / 2} ${el.y + el.h / 2})`}>{turned}</g> : turned
     }
     case 'barcode': {
       // ukuran batang sama persis dengan hasil cetak (module = bilangan bulat titik printer)
@@ -83,8 +86,13 @@ function ShapeOf({ el }: { el: LabelElement }) {
     }
     case 'box': {
       const t = el.thickness
-      if (el.filled) return <rect x={el.x} y={el.y} width={el.w} height={el.h} fill="#000" />
-      return <rect x={el.x + t / 2} y={el.y + t / 2} width={Math.max(0, el.w - t)} height={Math.max(0, el.h - t)} fill="none" stroke="#000" strokeWidth={t} />
+      const r = boxRadius(el)
+      if (el.filled) return <rect x={el.x} y={el.y} width={el.w} height={el.h} rx={r} fill="#000" />
+      // garis digambar di tengah tepi dalam → jari-jari lengkung tengah garis = r − t/2
+      const ri = Math.max(0, r - t / 2)
+      return (
+        <rect x={el.x + t / 2} y={el.y + t / 2} width={Math.max(0, el.w - t)} height={Math.max(0, el.h - t)} rx={ri} fill="none" stroke="#000" strokeWidth={t} />
+      )
     }
     case 'ellipse': {
       const t = el.filled ? 0 : el.thickness

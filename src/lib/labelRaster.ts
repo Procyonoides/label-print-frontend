@@ -11,6 +11,7 @@
 import type { LabelElement, Template } from '../types'
 import { barcodeLayout, DOTS_PER_MM } from './barcode'
 import { LABEL_FONT, fontSizeFor, lineBox } from './text'
+import { boxRadius } from './shape'
 import { DEFAULT_SAMPLE, dataTextBox, resolveEl } from './labelData'
 import type { LabelData } from './labelData'
 
@@ -88,6 +89,12 @@ function drawElement(ctx: CanvasRenderingContext2D, el: LabelElement) {
       // teks tetap: memenuhi kotak; teks dari data: lebar alami, dipadatkan kalau kepanjangan
       const { x, w } = b.field ? dataTextBox(b, b.text) : { x: b.x, w: b.w }
       ctx.save()
+      if (el.flip) {
+        // putar 180° di tengah kotak
+        ctx.translate(el.x + el.w / 2, el.y + el.h / 2)
+        ctx.rotate(Math.PI)
+        ctx.translate(-(el.x + el.w / 2), -(el.y + el.h / 2))
+      }
       if (el.vertical) {
         ctx.translate(el.x, el.y + el.h)
         ctx.rotate(-Math.PI / 2)
@@ -109,9 +116,18 @@ function drawElement(ctx: CanvasRenderingContext2D, el: LabelElement) {
     }
     case 'box': {
       const t = el.thickness
-      if (el.filled) return ctx.fillRect(el.x, el.y, el.w, el.h)
+      const r = boxRadius(el)
+      if (el.filled) {
+        if (!r) return ctx.fillRect(el.x, el.y, el.w, el.h)
+        ctx.beginPath()
+        ctx.roundRect(el.x, el.y, el.w, el.h, r)
+        return ctx.fill()
+      }
       ctx.lineWidth = t
-      ctx.strokeRect(el.x + t / 2, el.y + t / 2, Math.max(0, el.w - t), Math.max(0, el.h - t))
+      if (!r) return ctx.strokeRect(el.x + t / 2, el.y + t / 2, Math.max(0, el.w - t), Math.max(0, el.h - t))
+      ctx.beginPath()
+      ctx.roundRect(el.x + t / 2, el.y + t / 2, Math.max(0, el.w - t), Math.max(0, el.h - t), Math.max(0, r - t / 2))
+      ctx.stroke()
       return
     }
     case 'ellipse': {

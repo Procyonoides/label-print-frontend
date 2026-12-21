@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { DataRow, Kind, QcLabel, Template } from '../types'
 import { getTemplates, printLabels, saveTemplate, sendPrint } from '../api'
 import type { BarcodeQuery } from '../api'
@@ -130,6 +130,24 @@ export default function PrintPage({ printer, notify }: Props) {
     setActiveId(null)
     setPage(0)
   }
+
+  // data diganti lewat Import Excel (di PC mana pun) → nomor baris berubah, centang & copies lama direset
+  const checkedCount = useRef(0)
+  useEffect(() => {
+    checkedCount.current = checked.size
+  }, [checked])
+  useEffect(
+    () =>
+      live.onMessage((m) => {
+        if (m.type !== 'data-changed' || !m.reloaded) return
+        if (checkedCount.current > 0) notify(`Data diperbarui dari Excel oleh ${String(m.by)}: centang direset, pilih lagi`, 'info')
+        setChecked(new Map())
+        setCopies({})
+        setActiveId(null)
+        setPage(0)
+      }),
+    [notify],
+  )
 
   const toggle = (r: DataRow) => {
     setChecked((prev) => {
