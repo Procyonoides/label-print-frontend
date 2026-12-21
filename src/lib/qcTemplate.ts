@@ -2,7 +2,8 @@
 // label_qc.py dulu dibuat 70 mm (kotak luar 1,25..68,75 mm); di sini semua posisi mendatar
 // dipanjangkan supaya kotak luar 2,5..72,5 mm di label 74 mm. Posisi tegak & tinggi huruf tetap.
 // Angka di bawah dalam titik printer (8 titik = 1 mm) supaya mudah dicocokkan dengan label_qc.py.
-import type { DataField, LabelElement, Template } from '../types'
+// Semua teks memakai font Arial Black (2026-12-21), sama dengan label QC PASS lama di ZebraDesigner.
+import type { DataField, LabelElement, Template, TextFont } from '../types'
 import { naturalTextWidth } from './text'
 
 const D = 8 // titik per mm
@@ -23,6 +24,7 @@ const r2 = (n: number) => Math.round(n * 100) / 100
 const LINE = V(3)
 const L = 10, R = 550, T = 16, B = 384
 const SEP = 486, LBL = 100, MID = 245, QX = 335
+const FONT: TextFont = 'arial-black'
 
 export function qcPassTemplate(id: string, name = 'QC PASS'): Template {
   let n = 0
@@ -39,13 +41,13 @@ export function qcPassTemplate(id: string, name = 'QC PASS'): Template {
   })
   // teks tetap: lebar alami, dipadatkan kalau lebih lebar dari area (seperti fit_width di label_qc.py)
   const label = (u: number, v: number, w: number, h: number, text: string, align: 'L' | 'C' = 'L') => {
-    const tw = r2(Math.min(UW(w), naturalTextWidth(text, V(h))))
+    const tw = r2(Math.min(UW(w), naturalTextWidth(text, V(h), FONT)))
     const x = align === 'C' ? r2(U(u) + (UW(w) - tw) / 2) : U(u)
-    return el({ type: 'text', x, y: V(v), w: tw, h: V(h), text, align })
+    return el({ type: 'text', x, y: V(v), w: tw, h: V(h), text, align, font: FONT })
   }
   // teks dari data: kotak selebar area, isi dipadatkan otomatis kalau kepanjangan
   const data = (u: number, v: number, w: number, h: number, field: DataField, align: 'L' | 'C' = 'L') =>
-    el({ type: 'text', x: U(u), y: V(v), w: UW(w), h: V(h), field, align })
+    el({ type: 'text', x: U(u), y: V(v), w: UW(w), h: V(h), field, align, font: FONT })
   const hline = (u: number, v: number, w: number) => el({ type: 'line', x: U(u), y: V(v), w: UW(w), h: LINE })
   const vline = (u: number, v: number, h: number) => el({ type: 'line', x: U(u), y: V(v), w: LINE, h: V(h) })
 
@@ -95,6 +97,7 @@ export function qcPassTemplate(id: string, name = 'QC PASS'): Template {
       h: qcLen,
       text: 'QC PASS',
       align: 'C',
+      font: FONT,
     }),
   ]
   return { id, name, widthMm: W_MM, heightMm: H_MM, category: 'barcode', updatedAt: new Date().toISOString(), elements }

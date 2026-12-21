@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react'
-import { getPrinters, setPrintVia } from '../api'
+import { getAgentLatest, getPrinters, setPrintVia } from '../api'
 import { agentHealth, agentPrinters } from './agent'
 
 // Dari mana daftar printer & lewat mana print dikirim
@@ -11,9 +11,11 @@ export function usePrinters() {
   const [printers, setPrinters] = useState<string[]>([])
   const [printer, setPrinter] = useState('')
   const [route, setRoute] = useState<PrintRoute>({ via: 'server' })
+  const [agentLatest, setAgentLatest] = useState<string | null>(null) // versi agent yang bisa di-download dari server
 
   const loadPrinters = useCallback(async () => {
-    const agent = await agentHealth()
+    const [agent, latest] = await Promise.all([agentHealth(), getAgentLatest()])
+    setAgentLatest(latest)
     try {
       const list = agent ? await agentPrinters() : await getPrinters()
       setPrintVia(agent ? 'agent' : 'server')
@@ -33,5 +35,5 @@ export function usePrinters() {
     localStorage.setItem('printer', p)
   }, [])
 
-  return { printers, printer, route, choosePrinter, loadPrinters }
+  return { printers, printer, route, agentLatest, choosePrinter, loadPrinters }
 }

@@ -45,6 +45,9 @@ export type CategoryCount = { name: string; G: number; P: number }
 export type ProductionCount = CategoryCount
 
 // ---- Designer label custom ----
+// Font teks Designer. Teks digambar oleh browser (jadi gambar), jadi font harus terpasang di PC yang mencetak;
+// Arial Black bawaan Windows.
+export type TextFont = 'arial-black'
 export type ElementType = 'text' | 'barcode' | 'box' | 'ellipse' | 'line' | 'image'
 
 // Kolom data yang bisa disambungkan ke teks/barcode (nama sama dengan kolom DataRow)
@@ -61,6 +64,7 @@ export type LabelElement = {
   field?: DataField // teks/barcode: isi diambil dari kolom data ini (seperti variable di ZebraDesigner)
   align: 'L' | 'C' | 'R'
   vertical?: boolean // teks tegak, dibaca dari bawah ke atas (lebar kotak = tinggi huruf, tinggi kotak = panjang teks)
+  font?: TextFont // teks: huruf yang dipakai; kosong = standar (Arial Narrow tebal)
   flip?: boolean // teks diputar 180° di tengah kotaknya: tegak → dibaca dari atas ke bawah, mendatar → terbalik
   noText?: boolean // barcode tanpa teks di bawah batang (teksnya bisa dibuat elemen teks sendiri)
   thickness: number // tebal garis kotak/elips (mm)

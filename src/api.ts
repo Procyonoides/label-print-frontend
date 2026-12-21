@@ -295,3 +295,14 @@ export async function startImport(ids: string[]): Promise<ImportJob> {
 export async function getImportStatus(): Promise<ImportStatus> {
   return (await request('/api/data/import-excel/status')).json()
 }
+
+// ---------- Print agent: versi terbaru di server + link download (tanpa login, lihat api_agent.py) ----------
+export const AGENT_DOWNLOAD_URL = `${API_URL}/api/agent/download`
+export async function getAgentLatest(): Promise<string | null> {
+  try {
+    const res = await fetch(`${API_URL}/api/agent/latest`)
+    return res.ok ? ((await res.json()).version ?? null) : null
+  } catch {
+    return null
+  }
+}

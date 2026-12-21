@@ -1393,6 +1393,7 @@ function DesignerEditor({
             onDuplicate={duplicateSelected}
             onLayer={moveLayer}
             onDelete={removeSelected}
+            onFont={(font) => updateEls(new Map(selectedEls.filter((e) => e.type === 'text').map((e) => [e.id, { font }])))}
           />
         ) : (
           <>

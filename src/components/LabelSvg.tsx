@@ -4,7 +4,7 @@ import type { LabelElement, Template } from '../types'
 import BarcodeBars from './BarcodeBars'
 import { barcodeLayout } from '../lib/barcode'
 import { thresholdTable } from '../lib/image'
-import { LABEL_FONT, fontSizeFor, lineBox } from '../lib/text'
+import { LABEL_FONT, fontCss, fontSizeFor, lineBox } from '../lib/text'
 import { boxRadius } from '../lib/shape'
 import { dataTextBox, fieldLabel, resolveEl } from '../lib/labelData'
 import type { LabelData } from '../lib/labelData'
@@ -42,13 +42,14 @@ function ShapeOf({ el }: { el: LabelElement }) {
       // teks tegak: digambar mendatar di kotak baris b lalu diputar -90° (sama dengan cetak)
       const b = lineBox(el)
       const { x, w } = b.field ? dataTextBox(b, b.text) : { x: b.x, w: b.w }
+      const f = fontCss(el.font)
       const node = (
         <text
           x={x}
           y={b.y + b.h * 0.82}
           fontSize={fontSizeFor(b.h)}
-          fontFamily={FONT}
-          fontWeight={700}
+          fontFamily={f.family}
+          fontWeight={f.weight}
           textLength={w}
           lengthAdjust="spacingAndGlyphs"
         >

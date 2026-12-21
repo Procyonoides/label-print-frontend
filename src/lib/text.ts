@@ -1,16 +1,33 @@
 // Ukur lebar "alami" teks (tanpa ditarik/digepengkan) dalam mm.
+import type { TextFont } from '../types'
+
 export const LABEL_FONT = "'Arial Narrow', 'Roboto Condensed', 'Helvetica Neue', Arial, sans-serif"
+
+// Pilihan font teks (kosong = standar). Arial Black = font label QC PASS lama di ZebraDesigner.
+export const TEXT_FONTS: { key: TextFont | ''; label: string }[] = [
+  { key: '', label: 'Standar (Arial Narrow tebal)' },
+  { key: 'arial-black', label: 'Arial Black' },
+]
+const FONT_CSS: Record<TextFont, { family: string; weight: number }> = {
+  'arial-black': { family: "'Arial Black', 'Arial Bold', Arial, sans-serif", weight: 900 },
+}
+// font CSS (family + tebal) untuk font teks; dipakai preview SVG, ukur lebar, dan cetak (canvas)
+export const fontCss = (font?: TextFont) => FONT_CSS[font as TextFont] ?? { family: LABEL_FONT, weight: 700 }
+export const canvasFont = (sizePx: number, font?: TextFont) => {
+  const f = fontCss(font)
+  return `${f.weight} ${sizePx}px ${f.family}`
+}
 
 // tinggi huruf h (mm) → ukuran font yang dipakai saat menggambar teks
 export const fontSizeFor = (h: number) => h * 0.98
 
 let ctx: CanvasRenderingContext2D | null = null
 
-export function naturalTextWidth(text: string, h: number): number {
+export function naturalTextWidth(text: string, h: number, font?: TextFont): number {
   if (!text) return 0
   ctx ??= document.createElement('canvas').getContext('2d')
   if (!ctx) return text.length * h * 0.5 // cadangan kalau canvas tidak ada
-  ctx.font = `700 100px ${LABEL_FONT}`
+  ctx.font = canvasFont(100, font)
   return (ctx.measureText(text).width / 100) * fontSizeFor(h)
 }
 
@@ -22,7 +39,7 @@ export function lineBox<E extends { x: number; y: number; w: number; h: number; 
 }
 
 // Persentase lebar huruf dibanding normal (100% = tidak ditarik/digepengkan)
-export function textStretch(text: string, w: number, h: number): number {
-  const nat = naturalTextWidth(text, h)
+export function textStretch(text: string, w: number, h: number, font?: TextFont): number {
+  const nat = naturalTextWidth(text, h, font)
   return nat > 0 ? w / nat : 1
 }

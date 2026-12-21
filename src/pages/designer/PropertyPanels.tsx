@@ -1,8 +1,8 @@
 // Panel properti di kanan Designer: 1 elemen (ElementProps) atau banyak elemen / grup (SelectionProps).
-import type { DataField, ElementType, LabelElement } from '../../types'
+import type { DataField, ElementType, LabelElement, TextFont } from '../../types'
 import type { Box } from '../../lib/resize'
 import { barcodeLayout, DOTS_PER_MM } from '../../lib/barcode'
-import { naturalTextWidth, textStretch } from '../../lib/text'
+import { TEXT_FONTS, naturalTextWidth, textStretch } from '../../lib/text'
 import { DATA_FIELDS, fieldLabel, resolveEl } from '../../lib/labelData'
 import type { LabelData } from '../../lib/labelData'
 import { ALIGNS, round2, textEditPatch, textLen, textLenPatch, textSize, textSizePatch, toggleVertical } from './elements'
@@ -102,6 +102,7 @@ export function ElementProps({
         </label>
       )}
       {el.type === 'barcode' && shown.text && <BarcodeInfo el={shown} />}
+      {el.type === 'text' && <FontField value={el.font} onChange={(font) => onChange({ font })} />}
       {el.type === 'text' && (
         <div className="field">
           <span>Arah teks</span>
@@ -134,8 +135,8 @@ export function ElementProps({
       {el.type === 'text' && !field && (
         <>
           <div className="field">
-            <span>Lebar huruf: {Math.round(textStretch(el.text, textLen(el), textSize(el)) * 100)}% <span className="muted">(100% = normal)</span></span>
-            <button onClick={() => onChange(textLenPatch(el, round2(naturalTextWidth(el.text, textSize(el)))))}>
+            <span>Lebar huruf: {Math.round(textStretch(el.text, textLen(el), textSize(el), el.font) * 100)}% <span className="muted">(100% = normal)</span></span>
+            <button onClick={() => onChange(textLenPatch(el, round2(naturalTextWidth(el.text, textSize(el), el.font))))}>
               Kembalikan ke 100%
             </button>
           </div>
@@ -242,6 +243,7 @@ export function SelectionProps({
   onDuplicate,
   onLayer,
   onDelete,
+  onFont,
 }: {
   els: LabelElement[]
   box: Box
@@ -256,7 +258,12 @@ export function SelectionProps({
   onDuplicate: () => void
   onLayer: (dir: 1 | -1) => void
   onDelete: () => void
+  onFont: (font: TextFont | undefined) => void
 }) {
+  // font semua teks yang dipilih: sama semua → nilainya, campur → 'mixed'
+  const texts = els.filter((e) => e.type === 'text')
+  const fonts = new Set(texts.map((e) => e.font ?? ''))
+  const font = fonts.size === 1 ? [...fonts][0] : 'mixed'
   // ringkasan isi pilihan, misal "2 Teks, 1 Kotak"
   const counts = new Map<ElementType, number>()
   for (const e of els) counts.set(e.type, (counts.get(e.type) ?? 0) + 1)
@@ -273,6 +280,9 @@ export function SelectionProps({
       <p className="muted small">
         Ukuran {box.w} × {box.h} mm. Tarik node untuk mengubah ukuran semuanya sekaligus (Ctrl = proporsional).
       </p>
+      {texts.length > 0 && (
+        <FontField value={font} label={`Font (${texts.length} teks)`} onChange={onFont} />
+      )}
       <div className="btn-row">
         <button onClick={onGroup} disabled={!canGroup} title="Ctrl+G">
           Grup
@@ -289,6 +299,36 @@ export function SelectionProps({
       </div>
       {isGroup && <p className="muted small">Klik sekali lagi salah satu objek di grup untuk mengubah objek itu saja.</p>}
     </>
+  )
+}
+
+// Pilihan font teks. Kotak teks tidak berubah: teks tetap memenuhi kotaknya (lebar huruf % bisa berubah),
+// teks dari data tetap dipadatkan kalau kepanjangan.
+function FontField({
+  value,
+  label = 'Font',
+  onChange,
+}: {
+  value: TextFont | '' | 'mixed' | undefined
+  label?: string
+  onChange: (font: TextFont | undefined) => void
+}) {
+  return (
+    <label className="field">
+      <span>{label}</span>
+      <select className="font-select" value={value ?? ''} onChange={(e) => onChange((e.target.value || undefined) as TextFont | undefined)}>
+        {value === 'mixed' && (
+          <option value="mixed" disabled>
+            (campuran)
+          </option>
+        )}
+        {TEXT_FONTS.map((f) => (
+          <option key={f.key} value={f.key}>
+            {f.label}
+          </option>
+        ))}
+      </select>
+    </label>
   )
 }
 

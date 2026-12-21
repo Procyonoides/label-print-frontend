@@ -10,7 +10,7 @@
 // Aturan menggambar di sini harus sama dengan ElementShape di DesignerPage.tsx.
 import type { LabelElement, Template } from '../types'
 import { barcodeLayout, DOTS_PER_MM } from './barcode'
-import { LABEL_FONT, fontSizeFor, lineBox } from './text'
+import { LABEL_FONT, canvasFont, fontSizeFor, lineBox } from './text'
 import { boxRadius } from './shape'
 import { DEFAULT_SAMPLE, dataTextBox, resolveEl } from './labelData'
 import type { LabelData } from './labelData'
@@ -82,8 +82,7 @@ function drawElement(ctx: CanvasRenderingContext2D, el: LabelElement) {
       // seperti SVG textLength: huruf ditarik/digepengkan supaya tepat selebar kotak.
       // teks tegak: digambar mendatar di kotak baris b lalu diputar -90°
       const b = lineBox(el)
-      const size = fontSizeFor(b.h)
-      ctx.font = `700 ${size}px ${LABEL_FONT}`
+      ctx.font = canvasFont(fontSizeFor(b.h), el.font)
       const natural = ctx.measureText(el.text).width
       if (natural <= 0) return
       // teks tetap: memenuhi kotak; teks dari data: lebar alami, dipadatkan kalau kepanjangan

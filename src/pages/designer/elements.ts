@@ -20,7 +20,7 @@ export function makeEl(type: ElementType, patch: Partial<LabelElement> = {}): La
   }
   const el: LabelElement = { id: uid(), type, x: 0, y: 0, w: 10, h: 10, text: '', align: 'L', thickness: 0.5, ...base[type], ...patch }
   // teks baru: lebar kotak = lebar alami teks (lebar huruf 100%)
-  if (type === 'text' && patch.w === undefined) el.w = round2(naturalTextWidth(el.text, el.h))
+  if (type === 'text' && patch.w === undefined) el.w = round2(naturalTextWidth(el.text, el.h, el.font))
   return el
 }
 
@@ -38,8 +38,8 @@ export function textLenPatch(el: LabelElement, len: number): Partial<LabelElemen
 // Ubah isi teks tapi pertahankan "lebar huruf" (hasil tarik/gepeng) dan titik patokan (align)
 export function textEditPatch(el: LabelElement, text: string): Partial<LabelElement> {
   if (el.type !== 'text') return { text }
-  const stretch = el.text ? textStretch(el.text, textLen(el), textSize(el)) : 1
-  const len = Math.max(0.5, round2(naturalTextWidth(text, textSize(el)) * stretch))
+  const stretch = el.text ? textStretch(el.text, textLen(el), textSize(el), el.font) : 1
+  const len = Math.max(0.5, round2(naturalTextWidth(text, textSize(el), el.font) * stretch))
   return { text, ...textLenPatch(el, len) }
 }
 

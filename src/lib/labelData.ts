@@ -84,7 +84,7 @@ export const resolveEl = (el: LabelElement, data: LabelData): LabelElement =>
 // supaya pas selebar kotak. Posisi di dalam kotak sesuai align (kiri/tengah/kanan).
 // Dipakai preview Designer & cetak (labelRaster) supaya hasilnya sama.
 export function dataTextBox(el: LabelElement, text: string): { x: number; w: number } {
-  const w = Math.min(el.w, naturalTextWidth(text, el.h))
+  const w = Math.min(el.w, naturalTextWidth(text, el.h, el.font))
   const x = el.align === 'C' ? el.x + (el.w - w) / 2 : el.align === 'R' ? el.x + el.w - w : el.x
   return { x, w }
 }

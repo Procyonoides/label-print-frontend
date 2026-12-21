@@ -56,7 +56,7 @@ function App() {
   const [page, setPage] = useState<Page>(
     () => pageFrom(window.location.hash.slice(1)) ?? pageFrom(localStorage.getItem('page')) ?? 'print',
   )
-  const { printers, printer, route, choosePrinter, loadPrinters } = usePrinters()
+  const { printers, printer, route, agentLatest, choosePrinter, loadPrinters } = usePrinters()
   const [backendOk, setBackendOk] = useState<boolean | null>(null)
   const { toast, notify, dismiss } = useToast()
   const [theme, setTheme] = useState<Theme>(loadTheme)
@@ -260,6 +260,7 @@ function App() {
             printers={printers}
             printer={printer}
             route={route}
+            agentLatest={agentLatest}
             onChange={choosePrinter}
             onReload={loadPrinters}
             backendOk={backendOk}

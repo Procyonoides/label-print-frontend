@@ -47,3 +47,14 @@ export async function agentPrint(printer: string, zpl: string): Promise<void> {
     body: JSON.stringify({ printer, zpl }),
   })
 }
+
+// "0.2.0" lebih lama dari "0.3.0"? (angka per bagian, bukan urutan huruf: 0.10.0 > 0.9.0)
+export function isOlderVersion(a: string, b: string): boolean {
+  const pa = a.split('.').map(Number)
+  const pb = b.split('.').map(Number)
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] || 0) - (pb[i] || 0)
+    if (d !== 0) return d < 0
+  }
+  return false
+}

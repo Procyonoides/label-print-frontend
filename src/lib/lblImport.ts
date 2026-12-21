@@ -93,7 +93,9 @@ function textElements(o: Extract<LblObject, { kind: 'text' }>, base: (p: Partial
   const across = vertical ? o.w : o.h
   const slot = across / lines.length
   const size = Math.min(slot, o.fontMm * TEXT_SIZE)
-  const nat = lines.map((s) => naturalTextWidth(s, size))
+  // font Arial Black di file → Arial Black juga di Designer; font lain (ZEBRA 0, Arial, …) → standar
+  const font = /arial\s*black/i.test(o.font) ? ('arial-black' as const) : undefined
+  const nat = lines.map((s) => naturalTextWidth(s, size, font))
   const longest = Math.max(...nat)
   // baris terpanjang = selebar kotak; baris lain ikut perbandingan yang sama (lebar huruf sama)
   const stretch = longest > 0 ? (along * TEXT_LEN) / longest : 1
@@ -107,8 +109,8 @@ function textElements(o: Extract<LblObject, { kind: 'text' }>, base: (p: Partial
     const c = k * slot + (slot - size) / 2 + (flip ? -1 : 1) * size * GLYPH_SHIFT
     out.push(
       vertical
-        ? base({ type: 'text', text, vertical: true, flip: flip || undefined, x: o.x + c, y: o.y + a, w: size, h: len, groupId })
-        : base({ type: 'text', text, flip: flip || undefined, x: o.x + a, y: o.y + c, w: len, h: size, groupId }),
+        ? base({ type: 'text', text, font, vertical: true, flip: flip || undefined, x: o.x + c, y: o.y + a, w: size, h: len, groupId })
+        : base({ type: 'text', text, font, flip: flip || undefined, x: o.x + a, y: o.y + c, w: len, h: size, groupId }),
     )
   })
   return out

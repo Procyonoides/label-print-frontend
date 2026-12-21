@@ -2,13 +2,15 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ChangeEvent } from 'react'
 import type { Theme } from '../lib/theme'
 import { DEFAULT_THEME, PRESET_COLORS } from '../lib/theme'
-import { API_URL, downloadBackup, exportTemplates, getDbInfo, importTemplates, restoreBackup, sendPrint } from '../api'
+import { AGENT_DOWNLOAD_URL, API_URL, downloadBackup, exportTemplates, getAgentLatest, getDbInfo, importTemplates, restoreBackup, sendPrint } from '../api'
 import type { DbInfo, User } from '../api'
 import { AccountSection, UsersSection } from './UsersSection'
 import type { Notify } from '../lib/useToast'
 import type { Template } from '../types'
 import { LABEL_H_MM, LABEL_W_MM } from '../lib/labelRaster'
 import { usePrinterSettings } from '../lib/printSettings'
+import { agentHealth, isOlderVersion } from '../lib/agent'
+import type { AgentInfo } from '../lib/agent'
 
 type Props = {
   theme: Theme
@@ -314,6 +316,8 @@ function InfoSection({ printer, notify }: { printer: string; notify: Notify }) {
       </div>
     </section>
 
+    <AgentCard />
+
     {/* tes cetak penggaris: ukur posisi label di kertas untuk kalibrasi (COL_X / LABEL_TOP di backend) */}
     <section className="panel settings-card ruler-card">
       <h2>Kalibrasi posisi label</h2>
@@ -342,5 +346,66 @@ function InfoSection({ printer, notify }: { printer: string; notify: Notify }) {
       <span className="muted small ruler-printer">{printer || 'Belum pilih printer'}</span>
     </section>
     </>
+  )
+}
+
+// Print agent di PC ini: versi, versi terbaru di server, download (pasang & update = double-click file-nya)
+function AgentCard() {
+  const [agent, setAgent] = useState<AgentInfo | null | undefined>(undefined) // undefined = sedang dicek
+  const [latest, setLatest] = useState<string | null | undefined>(undefined)
+  useEffect(() => {
+    let alive = true
+    agentHealth().then((a) => alive && setAgent(a))
+    getAgentLatest().then((v) => alive && setLatest(v))
+    return () => {
+      alive = false
+    }
+  }, [])
+  const outdated = !!agent && !!latest && isOlderVersion(agent.version, latest)
+  return (
+    <section className="panel settings-card agent-card">
+      <h2>Print agent</h2>
+      <p className="muted small">
+        Program kecil di PC yang tersambung printer Zebra, supaya print dari PC itu dikirim ke printernya sendiri (bukan
+        lewat PC server).
+      </p>
+      <div className="setting-row">
+        <div className="setting-label">Di PC ini</div>
+        <span className="agent-here">
+          {agent === undefined
+            ? 'Mengecek…'
+            : agent
+              ? `Versi ${agent.version} · ${agent.computer}`
+              : 'Tidak ada agent (print lewat server)'}
+          {outdated && <span className="badge warn"> perlu update</span>}
+        </span>
+      </div>
+      <div className="setting-row">
+        <div className="setting-label">Terbaru di server</div>
+        <span className="agent-latest">{latest === undefined ? '…' : (latest ?? 'belum di-build (.\\build_agent.ps1)')}</span>
+      </div>
+      {latest && (
+        <>
+          <a className={`btn-link ${outdated || !agent ? 'btn-primary' : ''}`} href={AGENT_DOWNLOAD_URL} download>
+            ⬇ Download LabelPrintAgent.exe ({latest})
+          </a>
+          <ol className="small agent-steps">
+            <li>Download di PC yang tersambung printer Zebra.</li>
+            <li>
+              Browser biasanya memperingatkan (file .exe lewat jaringan tanpa HTTPS): pilih <em>Keep</em> / <em>Simpan</em>.
+              Lalu double-click file-nya; kalau muncul layar biru Windows, klik <em>More info → Run anyway</em>.
+            </li>
+            <li>
+              Selesai: agent lama otomatis dihentikan &amp; diganti, dan jalan sendiri setiap Windows nyala. Lalu klik ⟳ di
+              sebelah printer.
+            </li>
+          </ol>
+          <p className="muted small">
+            Browser menolak download? Salin LabelPrintAgent.exe lewat flashdisk / folder sharing lalu double-click, hasilnya
+            sama.
+          </p>
+        </>
+      )}
+    </section>
   )
 }
