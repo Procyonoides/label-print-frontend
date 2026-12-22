@@ -65,6 +65,7 @@ export type LabelElement = {
   align: 'L' | 'C' | 'R'
   vertical?: boolean // teks tegak, dibaca dari bawah ke atas (lebar kotak = tinggi huruf, tinggi kotak = panjang teks)
   font?: TextFont // teks: huruf yang dipakai; kosong = standar (Arial Narrow tebal)
+  rotation?: number // derajat searah jarum jam, berporos di tengah kotak (lib/rotate.ts); kosong = 0. Barcode tidak bisa
   flip?: boolean // teks diputar 180° di tengah kotaknya: tegak → dibaca dari atas ke bawah, mendatar → terbalik
   noText?: boolean // barcode tanpa teks di bawah batang (teksnya bisa dibuat elemen teks sendiri)
   thickness: number // tebal garis kotak/elips (mm)
@@ -76,8 +77,8 @@ export type LabelElement = {
   groupId?: string // elemen dengan groupId sama = satu grup (dipilih & digeser bersama)
 }
 
-// tab di Designer: label barcode (isi dari data, mis. QC PASS) atau stiker
-export type TemplateCategory = 'barcode' | 'sticker'
+// tab di Designer: label barcode (isi dari data, mis. QC PASS), stiker biasa, atau stiker CU
+export type TemplateCategory = 'barcode' | 'sticker' | 'cu'
 
 export type Template = {
   id: string

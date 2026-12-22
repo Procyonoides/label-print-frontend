@@ -5,9 +5,11 @@ import { LABEL_H_MM, LABEL_W_MM, renderTemplate } from '../lib/labelRaster'
 import { ElementShape } from '../components/LabelSvg'
 import { usePrinterSettings } from '../lib/printSettings'
 import PrintSettingsFields from '../components/PrintSettingsFields'
+import { todayText, usesDate } from '../lib/autoText'
 import type { Notify } from '../lib/useToast'
 import { readImageFile } from '../lib/image'
 import { HANDLES, resizeBox } from '../lib/resize'
+import { aabbOf, canRotate, handleCursor, resizeRotated, rotOf, ROTATE_CURSOR, rotateEls, rotTransform } from '../lib/rotate'
 import type { Box, Handle } from '../lib/resize'
 import { qcPassTemplate } from '../lib/qcTemplate'
 import { boxRadius } from '../lib/shape'
@@ -15,7 +17,7 @@ import { deleteTemplateApi, getTemplates, importLbl, printTemplate, saveTemplate
 import { lblToTemplate } from '../lib/lblImport'
 import type { User } from '../api'
 import { live, onBeforeLogout, useLive } from '../lib/live'
-import { CATEGORIES, loadSample, matchName, saveSample, templateCategory, withCategory } from '../lib/labelData'
+import { CATEGORIES, categoryName, isCategory, loadSample, matchName, saveSample, templateCategory, withCategory } from '../lib/labelData'
 import type { LabelData } from '../lib/labelData'
 import {
   alignEls,
@@ -40,7 +42,7 @@ import { ElementProps, NumField, SelectionProps } from './designer/PropertyPanel
 
 const SAVE_DELAY = 600 // ms: tunggu berhenti mengedit dulu baru simpan ke server
 const GRID_KEY = 'designer-grid'
-const TAB_KEY = 'designer-tab' // tab daftar template terakhir (barcode / sticker)
+const TAB_KEY = 'designer-tab' // tab daftar template terakhir (barcode / sticker / cu)
 const GRID_SIZES = [0.5, 1, 2, 2.5, 5] // mm
 const MAX_HISTORY = 100
 const PAD = 4 // margin di sekitar label di canvas (mm)
@@ -105,7 +107,7 @@ type ClickInfo = {
   before: string[] // pilihan sebelum diklik
 }
 type DragState = {
-  mode: 'move' | Handle | 'marquee'
+  mode: 'move' | Handle | 'marquee' | 'rotate'
   sx: number // posisi awal mouse (mm)
   sy: number
   orig: LabelElement[] // elemen terpilih saat mulai (posisi & ukuran awal)
@@ -113,6 +115,7 @@ type DragState = {
   moved: boolean // mouse sudah benar-benar bergeser (bukan sekadar klik)
   click?: ClickInfo // klik tanpa geser: pilihan akhirnya diputuskan saat tombol mouse dilepas
   base?: string[] // kotak pilih + Shift/Ctrl: pilihan lama yang ditambah
+  rot?: { cx: number; cy: number; a0: number } // putar: poros (tengah pilihan) & sudut mouse awal (derajat)
 }
 
 // Undo/redo per template (yang sedang dibuka saja), supaya tidak pernah membatalkan hasil kerja orang lain
@@ -190,9 +193,10 @@ function DesignerEditor({
   discard,
 }: Props & { initial: Template[]; discard: { current: boolean } }) {
   const [templates, setTemplates] = useState<Template[]>(initial)
-  // tab daftar template: Barcode / Stiker (diingat per browser)
+  // tab daftar template: Stiker biasa / Stiker CU / Barcode (diingat per browser)
   const [tab, setTab] = useState<TemplateCategory>(() => {
-    const s = localStorage.getItem(TAB_KEY) === 'sticker' ? 'sticker' : 'barcode'
+    const k = localStorage.getItem(TAB_KEY)
+    const s: TemplateCategory = isCategory(k) ? k : 'barcode'
     return templates.some((x) => templateCategory(x) === s) ? s : templateCategory(templates[0])
   })
   useEffect(() => localStorage.setItem(TAB_KEY, tab), [tab])
@@ -203,6 +207,7 @@ function DesignerEditor({
   const lastInTab = useRef<Partial<Record<TemplateCategory, string>>>({}) // template terakhir dibuka per tab
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [marquee, setMarquee] = useState<Box | null>(null) // kotak pilih yang sedang ditarik
+  const [rotInfo, setRotInfo] = useState<{ x: number; y: number; deg: number } | null>(null) // sudut saat memutar
   const [zoom, setZoom] = useState(ZOOM_100) // pixel per mm
   const [copies, setCopies] = useState(2)
   // petunjuk & shortcut dilipat dulu supaya bagian print kelihatan; tidak diingat setelah halaman ditutup
@@ -670,7 +675,7 @@ function DesignerEditor({
     }
   }, [newMenu])
   // tab Barcode: contoh QC PASS / label kosong mendatar 74 × 50 (dicetak diputar seperti QC PASS);
-  // tab Stiker: stiker kosong tegak 50 × 74
+  // tab Stiker biasa / Stiker CU: stiker kosong tegak 50 × 74
   const newTemplate = (kind: 'blank' | 'qc') => {
     setNewMenu(false)
     setQuery('')
@@ -680,7 +685,7 @@ function DesignerEditor({
         ? qcPassTemplate(id)
         : tab === 'barcode'
           ? { id, name: 'BARCODE BARU', widthMm: LABEL_H_MM, heightMm: LABEL_W_MM, category: 'barcode', updatedAt: now(), elements: [] }
-          : { id, name: 'STIKER BARU', widthMm: LABEL_W_MM, heightMm: LABEL_H_MM, category: 'sticker', updatedAt: now(), elements: [] }
+          : { id, name: tab === 'cu' ? 'STIKER CU BARU' : 'STIKER BARU', widthMm: LABEL_W_MM, heightMm: LABEL_H_MM, category: tab, updatedAt: now(), elements: [] }
     setTemplates((l) => [...l, tp])
     selectTemplate(tp.id, templateCategory(tp))
   }
@@ -805,6 +810,26 @@ function DesignerEditor({
     svgRef.current?.setPointerCapture(e.pointerId)
   }
 
+  // Tarik area di luar node pojok = putar (seperti CorelDRAW), poros = tengah yang terpilih
+  const startRotate = (e: RPointerEvent) => {
+    e.stopPropagation()
+    if (e.button !== 0 || readOnly || selectedEls.length === 0 || !selectedEls.every(canRotate)) return
+    const p = toMm(e)
+    const b = boundsOf(selectedEls)
+    const cx = b.x + b.w / 2
+    const cy = b.y + b.h / 2
+    drag.current = {
+      mode: 'rotate',
+      sx: p.x,
+      sy: p.y,
+      orig: selectedEls,
+      box: b,
+      moved: false,
+      rot: { cx, cy, a0: (Math.atan2(p.y - cy, p.x - cx) * 180) / Math.PI },
+    }
+    svgRef.current?.setPointerCapture(e.pointerId)
+  }
+
   // Tarik di area kosong = kotak pilih: elemen yang seluruhnya di dalam kotak ikut terpilih
   const startMarquee = (e: RPointerEvent<HTMLDivElement>) => {
     const wrap = wrapRef.current
@@ -834,6 +859,21 @@ function DesignerEditor({
       return
     }
     if (readOnly) return // hanya lihat: boleh memilih, tidak bisa menggeser
+    if (d.mode === 'rotate') {
+      if (!d.rot) return
+      // sudut putar = perubahan arah mouse dari poros; Ctrl = kelipatan 15° (seperti CorelDRAW)
+      const a = (Math.atan2(p.y - d.rot.cy, p.x - d.rot.cx) * 180) / Math.PI
+      let delta = a - d.rot.a0
+      if (e.ctrlKey) {
+        const base = d.orig.length === 1 ? rotOf(d.orig[0]) : 0
+        delta = Math.round((base + delta) / 15) * 15 - base
+      }
+      const patch = rotateEls(d.orig, d.rot.cx, d.rot.cy, delta)
+      updateEls(patch, false)
+      const shown = d.orig.length === 1 ? (patch.get(d.orig[0].id)?.rotation ?? 0) : Math.round(((((delta % 360) + 540) % 360) - 180) * 10) / 10
+      setRotInfo({ x: p.x, y: p.y, deg: shown })
+      return
+    }
     if (d.mode === 'move') {
       // Ctrl saat geser: kunci ke arah horizontal atau vertikal saja
       if (e.ctrlKey) {
@@ -851,7 +891,11 @@ function DesignerEditor({
       fromCenter: e.shiftKey, // Shift = dari tengah
       snap: snapTo,
     }
-    if (d.orig.length === 1) {
+    if (d.orig.length === 1 && rotOf(d.orig[0]) && canRotate(d.orig[0])) {
+      // objek yang diputar: node ikut miring, ukuran menurut arah objek (tanpa snap grid)
+      const o = d.orig[0]
+      updateEl(o.id, resizeRotated(o, d.mode, dx, dy, { ...opt, min: o.type === 'line' ? 0.2 : 0.5 }), false)
+    } else if (d.orig.length === 1) {
       const o = d.orig[0]
       updateEl(o.id, resizeBox(o, d.mode, dx, dy, { ...opt, min: o.type === 'line' ? 0.2 : 0.5 }), false)
     } else {
@@ -863,6 +907,7 @@ function DesignerEditor({
     const d = drag.current
     drag.current = null
     setMarquee(null)
+    setRotInfo(null)
     if (!d) return
     if (d.mode === 'marquee') {
       if (!d.moved) return // klik di area kosong: pilihan sudah dikosongkan saat mouse ditekan
@@ -884,6 +929,7 @@ function DesignerEditor({
   const cancelDrag = () => {
     drag.current = null
     setMarquee(null)
+    setRotInfo(null)
   }
 
   // ---- Keyboard shortcut ----
@@ -940,7 +986,7 @@ function DesignerEditor({
     if (copies > 20 && !confirm(`Cetak ${copies} label "${t.name}" (${rows} baris kertas)?`)) return
     setPrinting(true)
     try {
-      const job = await renderTemplate(t, sample) // gambar label di browser → 1 bit + daftar barcode
+      const job = await renderTemplate(t, sample) // gambar label di browser → 1 bit + daftar barcode ({TANGGAL} = hari ini)
       job.warnings.forEach((w) => notify(w, 'error'))
       const { width, height, bytesPerRow, hex, barcodes } = job
       await printTemplate({ printer, copies, width, height, bytesPerRow, hex, barcodes, ...printSettings })
@@ -961,12 +1007,18 @@ function DesignerEditor({
 
   // Area canvas = label + margin, diperluas kalau ada elemen yang keluar dari label
   // (supaya elemen & node-nya tetap terlihat dan bisa diklik)
-  const minX = Math.min(0, ...t.elements.map((e) => e.x)) - PAD
-  const minY = Math.min(0, ...t.elements.map((e) => e.y)) - PAD
-  const maxX = Math.max(t.widthMm, ...t.elements.map((e) => e.x + e.w)) + PAD
-  const maxY = Math.max(t.heightMm, ...t.elements.map((e) => e.y + e.h)) + PAD
+  const boxes = t.elements.map(aabbOf) // elemen yang diputar: kotak setelah diputar
+  const minX = Math.min(0, ...boxes.map((e) => e.x)) - PAD
+  const minY = Math.min(0, ...boxes.map((e) => e.y)) - PAD
+  const maxX = Math.max(t.widthMm, ...boxes.map((e) => e.x + e.w)) + PAD
+  const maxY = Math.max(t.heightMm, ...boxes.map((e) => e.y + e.h)) + PAD
   const view = { x: minX, y: minY, w: maxX - minX, h: maxY - minY }
   const groupBox = groupOfSelected.length > 1 ? boundsOf(groupOfSelected) : null
+  // kotak pilih + node: satu objek → kotaknya sendiri, ikut miring kalau diputar; banyak/grup → kotak pembungkus
+  const frame = selected
+    ? { box: { x: selected.x, y: selected.y, w: selected.w, h: selected.h }, rot: canRotate(selected) ? rotOf(selected) : 0, tf: rotTransform(selected) }
+    : selBox && { box: selBox, rot: 0, tf: undefined }
+  const rotatable = selectedEls.length > 0 && selectedEls.every(canRotate)
 
   return (
     <div className="designer-page">
@@ -983,17 +1035,18 @@ function DesignerEditor({
             {saveState === 'saved' ? '✓ Tersimpan' : saveState === 'saving' ? 'Menyimpan…' : '⚠ Gagal simpan'}
           </button>
         </div>
-        {/* tab: label barcode (isi dari data, mis. QC PASS) / stiker (INF, CH, …) */}
+        {/* tab: baris 1 stiker biasa (INF, CH, …) | stiker CU, baris 2 label barcode (isi dari data, mis. QC PASS) */}
         <div className="tpl-tabs" role="tablist">
           {CATEGORIES.map((c) => (
             <button
               key={c.key}
               role="tab"
               aria-selected={tab === c.key}
-              className={tab === c.key ? 'active' : ''}
+              className={`${tab === c.key ? 'active' : ''}${c.wide ? ' tpl-tab-wide' : ''}`}
               onClick={() => switchTab(c.key)}
+              title={`Template ${c.name}`}
             >
-              {c.label}
+              <span className="tpl-tab-label">{c.tab}</span>
               <span className="tpl-count">{tabCount(c.key)}</span>
             </button>
           ))}
@@ -1016,7 +1069,7 @@ function DesignerEditor({
               disabled={!!importing}
               aria-haspopup="menu"
               aria-expanded={newMenu}
-              title={tab === 'barcode' ? 'Buat template barcode baru: contoh QC PASS, label kosong, atau import dari ZebraDesigner' : 'Buat stiker baru: kosong atau import dari ZebraDesigner'}
+              title={tab === 'barcode' ? 'Buat template barcode baru: contoh QC PASS, label kosong, atau import dari ZebraDesigner' : `Buat ${categoryName(tab)} baru: kosong atau import dari ZebraDesigner`}
             >
               {importing ? `Import ${importing}` : '+ Baru ▾'}
             </button>
@@ -1033,7 +1086,7 @@ function DesignerEditor({
                   </>
                 ) : (
                   <button role="menuitem" onClick={() => newTemplate('blank')}>
-                    Stiker kosong <span className="muted">(50 × 74)</span>
+                    {tab === 'cu' ? 'Stiker CU kosong' : 'Stiker kosong'} <span className="muted">(50 × 74)</span>
                   </button>
                 )}
                 <button role="menuitem" onClick={chooseLbl}>
@@ -1054,8 +1107,8 @@ function DesignerEditor({
           {visibleTemplates.length === 0 && (
             <li className="tpl-empty muted small">
               {query.trim()
-                ? `Tidak ada template ${tab === 'barcode' ? 'barcode' : 'stiker'} yang cocok dengan "${query.trim()}".`
-                : `Belum ada template ${tab === 'barcode' ? 'barcode' : 'stiker'}. Klik + Baru.`}
+                ? `Tidak ada template ${categoryName(tab)} yang cocok dengan "${query.trim()}".`
+                : `Belum ada template ${categoryName(tab)}. Klik + Baru.`}
             </li>
           )}
           {visibleTemplates.map((x) => {
@@ -1108,15 +1161,24 @@ function DesignerEditor({
                     >
                       ✎ Ganti nama
                     </button>
-                    <button
-                      className="tpl-move"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        updateTemplate((tp) => ({ ...tp, category: tab === 'barcode' ? 'sticker' : 'barcode' }))
+                    {/* tujuan pindah ada 2 → pilihan, bukan tombol */}
+                    <select
+                      className="tpl-move-select"
+                      value=""
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => {
+                        const c = e.target.value
+                        if (isCategory(c)) updateTemplate((tp) => ({ ...tp, category: c }))
                       }}
+                      aria-label="Pindahkan template ke tab lain"
                     >
-                      Pindah ke {tab === 'barcode' ? 'Stiker' : 'Barcode'} →
-                    </button>
+                      <option value="">Pindah ke…</option>
+                      {CATEGORIES.filter((c) => c.key !== tab).map((c) => (
+                        <option key={c.key} value={c.key}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
                   </span>
                 )}
               </li>
@@ -1250,7 +1312,9 @@ function DesignerEditor({
               {t.elements.map((el) => (
                 <g key={el.id} onPointerDown={(e) => startMove(e, el)} className="design-el">
                   <ElementShape el={el} data={sample} />
-                  <HitArea el={el} zoom={zoom} />
+                  <g transform={rotTransform(el)}>
+                    <HitArea el={el} zoom={zoom} />
+                  </g>
                 </g>
               ))}
               {selBox && (
@@ -1274,6 +1338,7 @@ function DesignerEditor({
                     selectedEls.map((s) => (
                       <rect
                         key={s.id}
+                        transform={rotTransform(s)}
                         x={s.x}
                         y={s.y}
                         width={s.w}
@@ -1285,37 +1350,77 @@ function DesignerEditor({
                         strokeDasharray="0.6 0.6"
                       />
                     ))}
-                  <rect
-                    x={selBox.x}
-                    y={selBox.y}
-                    width={selBox.w}
-                    height={selBox.h}
-                    fill="none"
-                    stroke="#1677ff"
-                    strokeWidth={0.25}
-                    strokeDasharray="1 0.6"
-                  />
+                  {frame && (
+                    <rect
+                      transform={frame.tf}
+                      x={frame.box.x}
+                      y={frame.box.y}
+                      width={frame.box.w}
+                      height={frame.box.h}
+                      fill="none"
+                      stroke="#1677ff"
+                      strokeWidth={0.25}
+                      strokeDasharray="1 0.6"
+                    />
+                  )}
                 </g>
               )}
-              {selBox &&
-                !readOnly &&
-                HANDLES.map((hd) => {
-                  const size = 8 / zoom // node selalu ±8 px di layar, berapa pun zoom-nya
-                  return (
-                    <rect
-                      key={hd.id}
-                      x={selBox.x + selBox.w * hd.fx - size / 2}
-                      y={selBox.y + selBox.h * hd.fy - size / 2}
-                      width={size}
-                      height={size}
-                      fill="#fff"
-                      stroke="#1677ff"
-                      strokeWidth={1.5 / zoom}
-                      style={{ cursor: hd.cursor }}
-                      onPointerDown={(e) => startResize(e, hd.id)}
-                    />
-                  )
-                })}
+              {frame && !readOnly && (
+                <g transform={frame.tf}>
+                  {/* area putar: sedikit di luar tiap node pojok (kursor panah putar), di bawah node */}
+                  {rotatable &&
+                    HANDLES.filter((hd) => hd.fx !== 0.5 && hd.fy !== 0.5).map((hd) => {
+                      // ±3–17 px dari pojok (di luar objek), supaya kotak pilih di dekatnya masih bisa ditarik
+                      const off = 7 / zoom
+                      return (
+                        <circle
+                          key={`rot-${hd.id}`}
+                          className="rotate-zone"
+                          cx={frame.box.x + frame.box.w * hd.fx + (hd.fx ? off : -off)}
+                          cy={frame.box.y + frame.box.h * hd.fy + (hd.fy ? off : -off)}
+                          r={7 / zoom}
+                          fill="transparent"
+                          style={{ cursor: ROTATE_CURSOR }}
+                          onPointerDown={startRotate}
+                        >
+                          <title>Tarik untuk memutar (Ctrl = kelipatan 15°)</title>
+                        </circle>
+                      )
+                    })}
+                  {HANDLES.map((hd) => {
+                    const size = 8 / zoom // node selalu ±8 px di layar, berapa pun zoom-nya
+                    return (
+                      <rect
+                        key={hd.id}
+                        x={frame.box.x + frame.box.w * hd.fx - size / 2}
+                        y={frame.box.y + frame.box.h * hd.fy - size / 2}
+                        width={size}
+                        height={size}
+                        fill="#fff"
+                        stroke="#1677ff"
+                        strokeWidth={1.5 / zoom}
+                        style={{ cursor: frame.rot ? handleCursor(hd.id, frame.rot) : hd.cursor }}
+                        onPointerDown={(e) => startResize(e, hd.id)}
+                      />
+                    )
+                  })}
+                </g>
+              )}
+              {rotInfo && (
+                <text
+                  className="rotate-info"
+                  x={rotInfo.x + 14 / zoom}
+                  y={rotInfo.y - 10 / zoom}
+                  fontSize={12 / zoom}
+                  fill="#1677ff"
+                  stroke="#fff"
+                  strokeWidth={3 / zoom}
+                  paintOrder="stroke"
+                  pointerEvents="none"
+                >
+                  {rotInfo.deg}°
+                </text>
+              )}
               {marquee && (
                 <rect
                   className="marquee"
@@ -1460,7 +1565,10 @@ function DesignerEditor({
             <span>Jumlah label</span>
             <input type="number" min={1} value={copies} onChange={(e) => setCopies(Math.max(1, Number(e.target.value) || 1))} />
           </label>
-          <div className="muted small">{Math.ceil(copies / 2)} baris kertas</div>
+          <div className="muted small">
+            {Math.ceil(copies / 2)} baris kertas
+            {usesDate(t) && <span className="auto-date"> · tanggal {todayText()}</span>}
+          </div>
           <PrintSettingsFields settings={printSettings} onChange={setPrintSettings} />
           {t.widthMm > t.heightMm && <div className="muted small">Label mendatar: dicetak diputar 90°.</div>}
           {t.elements.some((e) => e.field) && (

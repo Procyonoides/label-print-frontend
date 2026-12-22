@@ -1,10 +1,13 @@
 // Panel properti di kanan Designer: 1 elemen (ElementProps) atau banyak elemen / grup (SelectionProps).
+import { useRef } from 'react'
 import type { DataField, ElementType, LabelElement, TextFont } from '../../types'
 import type { Box } from '../../lib/resize'
 import { barcodeLayout, DOTS_PER_MM } from '../../lib/barcode'
 import { TEXT_FONTS, naturalTextWidth, textStretch } from '../../lib/text'
 import { DATA_FIELDS, fieldLabel, resolveEl } from '../../lib/labelData'
 import type { LabelData } from '../../lib/labelData'
+import { AUTO_TOKENS, fillAuto, hasAutoText } from '../../lib/autoText'
+import { canRotate, normDeg, rotOf } from '../../lib/rotate'
 import { ALIGNS, round2, textEditPatch, textLen, textLenPatch, textSize, textSizePatch, toggleVertical } from './elements'
 import type { AlignMode } from './elements'
 
@@ -49,6 +52,19 @@ export function ElementProps({
 }) {
   const field = el.type === 'text' || el.type === 'barcode' ? el.field : undefined
   const shown = resolveEl(el, sample) // elemen dengan isi contoh data (untuk info barcode)
+  // sisipkan kode otomatis ({TANGGAL}) di posisi kursor kolom "Isi teks"
+  const textInput = useRef<HTMLInputElement>(null)
+  const insertToken = (token: string) => {
+    const inp = textInput.current
+    const start = inp?.selectionStart ?? el.text.length
+    const end = inp?.selectionEnd ?? start
+    onChange(textEditPatch(el, el.text.slice(0, start) + token + el.text.slice(end)))
+    requestAnimationFrame(() => {
+      inp?.focus()
+      inp?.setSelectionRange(start + token.length, start + token.length)
+    })
+  }
+  const hasAuto = el.type === 'text' && !field && hasAutoText(el.text)
   return (
     <>
       <div className="panel-title">{TYPE_NAME[el.type]}</div>
@@ -78,8 +94,25 @@ export function ElementProps({
       {(el.type === 'text' || el.type === 'barcode') && !field && (
         <label className="field">
           <span>{el.type === 'text' ? 'Isi teks' : 'Data barcode'}</span>
-          <input value={el.text} onChange={(e) => onChange(textEditPatch(el, e.target.value.toUpperCase()))} />
+          <input ref={textInput} value={el.text} onChange={(e) => onChange(textEditPatch(el, e.target.value.toUpperCase()))} />
         </label>
+      )}
+      {el.type === 'text' && !field && (
+        <div className="auto-insert small">
+          <span className="muted">Sisipkan:</span>
+          {AUTO_TOKENS.map((a) => (
+            <button key={a.token} type="button" title={`${a.token} = ${a.hint}`} onClick={() => insertToken(a.token)}>
+              {a.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {hasAuto && (
+        <p className="muted small auto-preview">
+          Dicetak: <strong>{fillAuto(el.text, sample)}</strong>
+          <br />
+          {'{TANGGAL}'} = tanggal hari ini saat dicetak.
+        </p>
       )}
       {field && (
         <>
@@ -156,6 +189,8 @@ export function ElementProps({
       <div className="field-row">
         <NumField label="X (mm)" value={el.x} onChange={(v) => onChange({ x: v })} />
         <NumField label="Y (mm)" value={el.y} onChange={(v) => onChange({ y: v })} />
+        {/* putar di tengah objek; barcode tidak bisa (printer hanya 0/90/180/270°) */}
+        {canRotate(el) && <NumField label="Putar (°)" value={rotOf(el)} step={1} onChange={(v) => onChange({ rotation: normDeg(v) })} />}
       </div>
       {el.type === 'text' && el.vertical ? (
         // teks tegak: lebar kotak = tinggi huruf, tinggi kotak = panjang teks
@@ -371,11 +406,11 @@ function AlignIcon({ mode }: { mode: AlignMode }) {
   )
 }
 
-export function NumField({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
+export function NumField({ label, value, onChange, step = 0.5 }: { label: string; value: number; onChange: (v: number) => void; step?: number }) {
   return (
     <label className="field">
       <span>{label}</span>
-      <input type="number" step={0.5} value={value} onChange={(e) => onChange(Number(e.target.value) || 0)} />
+      <input type="number" step={step} value={value} onChange={(e) => onChange(Number(e.target.value) || 0)} />
     </label>
   )
 }

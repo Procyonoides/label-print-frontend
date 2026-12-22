@@ -6,6 +6,7 @@ import { barcodeLayout } from '../lib/barcode'
 import { thresholdTable } from '../lib/image'
 import { LABEL_FONT, fontCss, fontSizeFor, lineBox } from '../lib/text'
 import { boxRadius } from '../lib/shape'
+import { rotTransform } from '../lib/rotate'
 import { dataTextBox, fieldLabel, resolveEl } from '../lib/labelData'
 import type { LabelData } from '../lib/labelData'
 
@@ -14,6 +15,12 @@ const FONT = LABEL_FONT
 // ---------- Gambar satu elemen ----------
 // marks = tanda elemen data (latar biru tipis & {Kolom} kalau kosong), hanya di Designer
 export function ElementShape({ el: raw, data, marks = true }: { el: LabelElement; data: LabelData; marks?: boolean }) {
+  const rot = rotTransform(raw) // diputar di tengah kotaknya (sama dengan cetak)
+  const shape = <ElementBody el={raw} data={data} marks={marks} />
+  return rot ? <g transform={rot}>{shape}</g> : shape
+}
+
+function ElementBody({ el: raw, data, marks }: { el: LabelElement; data: LabelData; marks: boolean }) {
   const el = resolveEl(raw, data) // isi dari data → contoh data
   if (marks && raw.field && (el.type === 'text' || el.type === 'barcode')) {
     // tanda elemen data (latar biru tipis, tidak ikut tercetak) + nama kolom kalau contohnya kosong

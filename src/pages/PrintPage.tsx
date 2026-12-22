@@ -67,9 +67,10 @@ export default function PrintPage({ printer, notify }: Props) {
       off()
     }
   }, [])
-  // template barcode = tab Barcode di Designer; stiker = tab Stiker (tanpa data, semua label sama)
+  // template barcode = tab Barcode di Designer; stiker biasa / stiker CU = tab Stiker (tanpa data, semua label sama)
   const dataTemplates = templates.filter((t) => templateCategory(t) === 'barcode')
   const plainTemplates = templates.filter((t) => templateCategory(t) === 'sticker')
+  const cuTemplates = templates.filter((t) => templateCategory(t) === 'cu')
   // belum pernah memilih → template barcode pertama yang memakai data; template sudah dihapus → QC lama
   const tplId = tplChoice ?? (dataTemplates.find(usesData) ?? dataTemplates[0])?.id ?? QC_OLD
   const template = templates.find((t) => t.id === tplId) ?? null // null = QC PASS layout lama
@@ -435,6 +436,15 @@ export default function PrintPage({ printer, notify }: Props) {
             {plainTemplates.length > 0 && (
               <optgroup label="Stiker (semua label sama)">
                 {plainTemplates.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            {cuTemplates.length > 0 && (
+              <optgroup label="Stiker CU (semua label sama)">
+                {cuTemplates.map((t) => (
                   <option key={t.id} value={t.id}>
                     {t.name}
                   </option>

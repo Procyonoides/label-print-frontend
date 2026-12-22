@@ -3,6 +3,7 @@
 import type { ElementType, LabelElement } from '../../types'
 import type { Box } from '../../lib/resize'
 import { naturalTextWidth, textStretch } from '../../lib/text'
+import { aabbOf, rotOf } from '../../lib/rotate'
 
 export const uid = () => Math.random().toString(36).slice(2, 10)
 export const now = () => new Date().toISOString()
@@ -70,12 +71,13 @@ export const centered = (el: LabelElement, labelW: number) => ({ ...el, x: round
 // ---------- Pilih banyak & grup ----------
 // Grup = elemen-elemen dengan groupId sama (grup tidak bertingkat).
 
-// Kotak pembungkus beberapa elemen
+// Kotak pembungkus beberapa elemen (elemen yang diputar: kotak setelah diputar)
 export function boundsOf(els: LabelElement[]): Box {
-  const x1 = Math.min(...els.map((e) => e.x))
-  const y1 = Math.min(...els.map((e) => e.y))
-  const x2 = Math.max(...els.map((e) => e.x + e.w))
-  const y2 = Math.max(...els.map((e) => e.y + e.h))
+  const bs = els.map(aabbOf)
+  const x1 = Math.min(...bs.map((e) => e.x))
+  const y1 = Math.min(...bs.map((e) => e.y))
+  const x2 = Math.max(...bs.map((e) => e.x + e.w))
+  const y2 = Math.max(...bs.map((e) => e.y + e.h))
   return { x: round2(x1), y: round2(y1), w: round2(x2 - x1), h: round2(y2 - y1) }
 }
 
@@ -86,7 +88,10 @@ export const boxFrom = (x0: number, y0: number, x1: number, y1: number): Box => 
   h: Math.abs(y1 - y0),
 })
 
-export const insideBox = (e: LabelElement, b: Box) => e.x >= b.x && e.y >= b.y && e.x + e.w <= b.x + b.w && e.y + e.h <= b.y + b.h
+export const insideBox = (el: LabelElement, b: Box) => {
+  const e = aabbOf(el)
+  return e.x >= b.x && e.y >= b.y && e.x + e.w <= b.x + b.w && e.y + e.h <= b.y + b.h
+}
 
 export const sameIds = (a: string[], b: string[]) => a.length === b.length && a.every((id) => b.includes(id))
 
@@ -127,6 +132,23 @@ export function scaleEls(els: LabelElement[], from: Box, to: Box): Map<string, P
   const sy = from.h > 0 ? to.h / from.h : 1
   const out = new Map<string, Partial<LabelElement>>()
   for (const e of els) {
+    const r = rotOf(e)
+    if (r) {
+      // elemen yang diputar: tengahnya ikut skala; ukurannya ikut skala menurut arah objek (90° → lebar ↔ tinggi)
+      const turned = Math.abs(Math.sin((r * Math.PI) / 180)) > Math.abs(Math.cos((r * Math.PI) / 180))
+      const [ew, eh] = turned ? [sy, sx] : [sx, sy]
+      const cx = to.x + (e.x + e.w / 2 - from.x) * sx
+      const cy = to.y + (e.y + e.h / 2 - from.y) * sy
+      let w = e.w * ew
+      let h = e.h * eh
+      if (e.type === 'line') {
+        // garis: tebalnya (sisi pendek) tetap
+        if (e.w >= e.h) h = e.h
+        else w = e.w
+      }
+      out.set(e.id, { x: round2(cx - w / 2), y: round2(cy - h / 2), w: Math.max(0.1, round2(w)), h: Math.max(0.1, round2(h)) })
+      continue
+    }
     let x = to.x + (e.x - from.x) * sx
     let y = to.y + (e.y - from.y) * sy
     let w = e.w * sx

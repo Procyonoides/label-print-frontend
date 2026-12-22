@@ -679,7 +679,8 @@ table.grid {
 
 /* tab Barcode / Stiker di atas daftar template */
 .tpl-tabs {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr 1fr; /* baris 1: Stiker biasa | Stiker CU */
   gap: 2px;
   padding: 2px;
   margin-bottom: 8px;
@@ -693,8 +694,8 @@ table.grid {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  padding: 5px 4px;
+  gap: 4px;
+  padding: 5px 3px;
   font-size: 12px;
   border: none;
   background: transparent;
@@ -714,11 +715,19 @@ table.grid {
   color: var(--text);
 }
 
+.tpl-tabs button.tpl-tab-wide {
+  grid-column: 1 / -1; /* baris 2: Barcode selebar dua tab di atasnya */
+}
+
+.tpl-tab-label {
+  white-space: nowrap;
+}
+
 .tpl-count {
-  min-width: 18px;
-  padding: 0 5px;
+  min-width: 16px;
+  padding: 0 4px;
   border-radius: 9px;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
   line-height: 16px;
   background: var(--primary-soft);
@@ -751,6 +760,23 @@ table.grid {
   display: flex;
   gap: 12px;
   flex-wrap: wrap;
+  align-items: center;
+}
+
+/* "Pindah ke…" = pilihan kecil bergaya tautan */
+.tpl-list li select.tpl-move-select {
+  width: auto;
+  margin: 4px 0 0 -4px; /* teks pilihan sejajar dengan "Ganti nama" */
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--primary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.tpl-list li select.tpl-move-select:hover {
+  text-decoration: underline;
 }
 
 .tpl-rename {
@@ -1738,6 +1764,23 @@ kbd {
   flex: 1 1 120px;
   min-width: 110px;
   max-width: 220px;
+}
+
+/* tombol "Sisipkan: Tanggal" di bawah Isi teks */
+.auto-insert {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: -4px 0 8px;
+}
+
+.auto-insert button {
+  padding: 1px 8px;
+  font-size: 12px;
+}
+
+.auto-preview {
+  margin: 0 0 8px;
 }
 
 /* speed & darkness di kotak print */

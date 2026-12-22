@@ -1,5 +1,6 @@
 // Ukur lebar "alami" teks (tanpa ditarik/digepengkan) dalam mm.
 import type { TextFont } from '../types'
+import { fillAuto } from './autoText'
 
 export const LABEL_FONT = "'Arial Narrow', 'Roboto Condensed', 'Helvetica Neue', Arial, sans-serif"
 
@@ -23,7 +24,8 @@ export const fontSizeFor = (h: number) => h * 0.98
 
 let ctx: CanvasRenderingContext2D | null = null
 
-export function naturalTextWidth(text: string, h: number, font?: TextFont): number {
+export function naturalTextWidth(raw: string, h: number, font?: TextFont): number {
+  const text = fillAuto(raw) // {TANGGAL} diukur sesuai isinya
   if (!text) return 0
   ctx ??= document.createElement('canvas').getContext('2d')
   if (!ctx) return text.length * h * 0.5 // cadangan kalau canvas tidak ada

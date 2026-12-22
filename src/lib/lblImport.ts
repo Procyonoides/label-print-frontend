@@ -30,8 +30,23 @@ const rnd = () => Math.random().toString(36).slice(2, 10)
 
 export type LblImport = { template: Template; notes: string[] }
 
+// Stiker CU ZebraDesigner: tanggal diketik ulang tiap hari → saat import, teks tanggal dd/mm/yyyy jadi {TANGGAL}.
+// (Nomor shift tetap teks biasa: satu template per shift, keputusan user 2026-12-22.)
+const DATE_RE = /^\s*\d{1,2}\/\d{1,2}\/\d{4}\s*$/
+function autoLines(text: string, found: Set<string>) {
+  return text
+    .split(/(\r\n?|\n)/)
+    .map((line) => {
+      if (!DATE_RE.test(line)) return line
+      found.add('tanggal → {TANGGAL}')
+      return '{TANGGAL}'
+    })
+    .join('')
+}
+
 export function lblToTemplate(r: LblResult, name: string, category: TemplateCategory): LblImport {
   const notes: string[] = []
+  const auto = new Set<string>()
   const landscape = r.widthMm > r.heightMm
   const maxW = landscape ? LABEL_H_MM : LABEL_W_MM
   const maxH = landscape ? LABEL_W_MM : LABEL_H_MM
@@ -64,9 +79,10 @@ export function lblToTemplate(r: LblResult, name: string, category: TemplateCate
     } else if (o.kind === 'image') {
       elements.push(base({ type: 'image', x: o.x, y: o.y, w: o.w, h: o.h, src: o.src, keepRatio: false, threshold: 50 }))
     } else if (o.text.trim()) {
-      elements.push(...textElements(o, base))
+      elements.push(...textElements({ ...o, text: autoLines(o.text, auto) }, base))
     }
   }
+  if (auto.size) notes.push(`otomatis: ${[...auto].join(', ')}`)
   for (const [what, n] of Object.entries(r.skipped))
     notes.push(
       what === 'objek di luar label'

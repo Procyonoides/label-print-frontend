@@ -12,6 +12,7 @@ import type { LabelElement, Template } from '../types'
 import { barcodeLayout, DOTS_PER_MM } from './barcode'
 import { LABEL_FONT, canvasFont, fontSizeFor, lineBox } from './text'
 import { boxRadius } from './shape'
+import { rotOf } from './rotate'
 import { DEFAULT_SAMPLE, dataTextBox, resolveEl } from './labelData'
 import type { LabelData } from './labelData'
 
@@ -165,8 +166,17 @@ export async function renderTemplate(t: Template, data: LabelData = DEFAULT_SAMP
   }
   ctx.scale(D, D)
   for (const el of elements) {
+    // diputar di tengah kotaknya (sama dengan preview); barcode tidak pernah diputar
+    const r = el.type === 'barcode' ? 0 : rotOf(el)
+    ctx.save()
+    if (r) {
+      ctx.translate(el.x + el.w / 2, el.y + el.h / 2)
+      ctx.rotate((r * Math.PI) / 180)
+      ctx.translate(-(el.x + el.w / 2), -(el.y + el.h / 2))
+    }
     if (el.type === 'image') await drawImage(ctx, el)
     else drawElement(ctx, el)
+    ctx.restore()
   }
 
   // canvas → 1 bit (garis tipis yang abu-abu karena antialias dianggap hitam kalau lebih gelap dari 60%)

@@ -2,6 +2,8 @@
 // Elemen dengan `field` mengambil isi dari kolom data itu; di Designer tampil "contoh data".
 import type { DataField, DataRow, LabelElement, Template, TemplateCategory } from '../types'
 import { naturalTextWidth } from './text'
+import { fillAuto } from './autoText'
+import type { AutoValues } from './autoText'
 
 export const DATA_FIELDS: { key: DataField; label: string }[] = [
   { key: 'model', label: 'Model' },
@@ -16,8 +18,8 @@ export const DATA_FIELDS: { key: DataField; label: string }[] = [
 
 export const fieldLabel = (f: DataField) => DATA_FIELDS.find((d) => d.key === f)?.label ?? f
 
-// Isi satu label: kolom → teks (qty juga teks)
-export type LabelData = Record<DataField, string>
+// Isi satu label: kolom → teks (qty juga teks), + nilai kode otomatis {TANGGAL} (kosong = hari ini)
+export type LabelData = Record<DataField, string> & AutoValues
 
 // Contoh data untuk preview Designer (bisa diubah di panel properti, disimpan per browser)
 export const DEFAULT_SAMPLE: LabelData = {
@@ -46,10 +48,15 @@ export const rowToData = (r: DataRow): LabelData => ({
 // Template memakai isi dari data? (kalau tidak, semua label hasil cetaknya sama)
 export const usesData = (t: Template) => t.elements.some((e) => e.field)
 
-export const CATEGORIES: { key: TemplateCategory; label: string }[] = [
-  { key: 'barcode', label: 'Barcode' },
-  { key: 'sticker', label: 'Stiker' },
+// urutan = urutan tab di Designer: baris 1 Stiker (biasa) | Stiker CU, baris 2 Barcode (wide = selebar panel)
+// tab = tulisan di tab (pendek: tab baris 1 cuma ±80 px), label = nama lengkap (tooltip, pilihan "Pindah ke…")
+export const CATEGORIES: { key: TemplateCategory; tab: string; label: string; name: string; wide?: boolean }[] = [
+  { key: 'sticker', tab: 'Stiker', label: 'Stiker biasa', name: 'stiker biasa' },
+  { key: 'cu', tab: 'Stiker CU', label: 'Stiker CU', name: 'stiker CU' },
+  { key: 'barcode', tab: 'Barcode', label: 'Barcode', name: 'barcode', wide: true },
 ]
+export const categoryName = (c: TemplateCategory) => CATEGORIES.find((x) => x.key === c)?.name ?? c
+export const isCategory = (s: unknown): s is TemplateCategory => CATEGORIES.some((x) => x.key === s)
 
 // template lama (sebelum ada tab) belum punya jenis → ditebak: memakai data = barcode
 export const templateCategory = (t: Template): TemplateCategory => t.category ?? (usesData(t) ? 'barcode' : 'sticker')
@@ -76,9 +83,9 @@ export function loadSample(): LabelData {
 
 export const saveSample = (s: LabelData) => localStorage.setItem(SAMPLE_KEY, JSON.stringify(s))
 
-// Elemen dengan isi dari data → elemen biasa dengan text = isi data
+// Elemen dengan isi dari data → elemen biasa dengan text = isi data; teks tetap: kode {TANGGAL} diisi
 export const resolveEl = (el: LabelElement, data: LabelData): LabelElement =>
-  el.field ? { ...el, text: data[el.field] ?? '' } : el
+  el.field ? { ...el, text: data[el.field] ?? '' } : el.text?.includes('{') ? { ...el, text: fillAuto(el.text, data) } : el
 
 // Teks dari data: tinggi huruf tetap, lebar alami (100%). Kalau lebih panjang dari kotak, dipadatkan
 // supaya pas selebar kotak. Posisi di dalam kotak sesuai align (kiri/tengah/kanan).
